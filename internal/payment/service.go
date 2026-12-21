@@ -361,7 +361,7 @@ func saveOperation(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOpera
 	if _, err := q.UpdateOperation(ctx, dbgen.UpdateOperationParams{
 		ID: op.ID, State: op.State, ProviderTransactionID: op.ProviderTransactionID, DeclineCode: op.DeclineCode,
 		DeclineIsFinal: op.DeclineIsFinal, Error: op.Error, StartedAt: op.StartedAt, RunInSeconds: seconds,
-		Attempts: op.Attempts, FollowUpsLeft: op.FollowUpsLeft, NeedsReview: op.NeedsReview,
+		Attempts: op.Attempts, FollowUpsLeft: op.FollowUpsLeft,
 	}); err != nil {
 		return fmt.Errorf("update operation: %w", err)
 	}

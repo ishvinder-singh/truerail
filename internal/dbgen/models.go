@@ -39,6 +39,23 @@ type DailyStat struct {
 	FailedCount    int64
 }
 
+type Exception struct {
+	ID              uuid.UUID
+	Kind            string
+	Provider        string
+	Currency        string
+	Amount          int64
+	Detail          string
+	OperationID     *uuid.UUID
+	SettlementRowID *uuid.UUID
+	Status          string
+	Action          *string
+	Note            *string
+	ResolvedBy      *uuid.UUID
+	CreatedAt       time.Time
+	ResolvedAt      *time.Time
+}
+
 type IdempotencyKey struct {
 	MerchantID     uuid.UUID
 	Key            string
@@ -163,9 +180,9 @@ type ProviderOperation struct {
 	NextRunAt             *time.Time
 	Attempts              int32
 	FollowUpsLeft         int32
-	NeedsReview           bool
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	SettledAt             *time.Time
 }
 
 type ProviderWebhookEvent struct {
@@ -197,6 +214,31 @@ type RoutingRule struct {
 	MaxAmount  *int64
 	Providers  []string
 	CreatedAt  time.Time
+}
+
+type SettlementFile struct {
+	ID           uuid.UUID
+	Provider     string
+	SettlementID string
+	ContentHash  []byte
+	ImportedBy   uuid.UUID
+	CreatedAt    time.Time
+}
+
+type SettlementRow struct {
+	ID            uuid.UUID
+	FileID        uuid.UUID
+	Line          int32
+	Reference     string
+	Type          string
+	TransactionID string
+	Currency      string
+	Gross         int64
+	Fee           int64
+	Net           int64
+	Result        string
+	OperationID   *uuid.UUID
+	ProcessedAt   *time.Time
 }
 
 type WebhookDelivery struct {

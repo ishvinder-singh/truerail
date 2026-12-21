@@ -19,6 +19,13 @@ const (
 	faultDeclinedFinal fault = "declined_final"
 )
 
+// These apply only to settlement files.
+const (
+	faultMissing fault = "missing"
+	faultShort   fault = "short"
+	faultTwice   fault = "twice"
+)
+
 var randomFaults = []fault{
 	faultTimeoutDone, faultTimeoutLost, faultErrorDone, faultErrorLost,
 	faultGarbledDone, faultLate, faultRejected,

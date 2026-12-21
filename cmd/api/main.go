@@ -40,7 +40,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	}()
 	api := &httpapi.Server{
 		Pool: core.Pool, Payments: core.Payments, Merchants: merchant.NewService(core.Pool), Router: core.Router,
-		Limiter: ratelimit.NewLimiter(core.Redis, float64(rate), burst), Webhooks: core.Webhooks,
+		Limiter: ratelimit.NewLimiter(core.Redis, float64(rate), burst), Webhooks: core.Webhooks, Recon: core.Recon,
 		ProviderSecrets: secrets, Log: log,
 	}
 	return app.Serve(ctx, &http.Server{

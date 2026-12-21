@@ -16,6 +16,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/merchant"
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/provider"
+	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
@@ -58,8 +59,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.problem(w, r, http.StatusBadRequest, "invalid_request", invalid.detail)
 		return
 	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		s.problem(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "the body may have 64 KiB at most")
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		s.problem(w, r, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("the body may have %d KiB at most", tooLarge.Limit>>10))
 		return
 	}
 	for _, known := range []struct {
@@ -71,6 +72,12 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		{merchant.ErrNotFound, http.StatusNotFound, "not_found"},
 		{routing.ErrMerchantNotFound, http.StatusNotFound, "not_found"},
 		{webhook.ErrNotFound, http.StatusNotFound, "not_found"},
+		{recon.ErrNotFound, http.StatusNotFound, "not_found"},
+		{recon.ErrUnknownProvider, http.StatusBadRequest, "invalid_request"},
+		{recon.ErrInvalidFile, http.StatusUnprocessableEntity, "invalid_settlement_file"},
+		{recon.ErrFileChanged, http.StatusConflict, "settlement_changed"},
+		{recon.ErrAlreadyResolved, http.StatusConflict, "already_resolved"},
+		{recon.ErrInvalidAction, http.StatusUnprocessableEntity, "invalid_action"},
 		{webhook.ErrInvalidURL, http.StatusBadRequest, "invalid_request"},
 		{webhook.ErrTooManyEndpoints, http.StatusConflict, "too_many_webhook_endpoints"},
 		{provider.ErrInvalidWebhook, http.StatusUnauthorized, "invalid_signature"},

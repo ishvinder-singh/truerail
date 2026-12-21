@@ -466,6 +466,127 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/LedgerIntegrity"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/ledger/accounts:
+    get:
+      tags: [Admin]
+      operationId: listLedgerAccounts
+      summary: Show the balance of every account, with merchants added together
+      responses:
+        "200":
+          description: Balances
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LedgerAccountList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/settlements:
+    post:
+      tags: [Admin]
+      operationId: importSettlement
+      summary: Import a provider's settlement file
+      description: |
+        Truerail stores the file at once and matches its rows in the background. Read the
+        settlement again until `pending` is 0. Importing the same file twice has no further effect.
+
+        The columns are `reference,type,transaction_id,currency,gross,fee,net`. `type` is `capture` or `refund`,
+        `gross` is negative for a refund, and `net` is `gross - fee`. The file may have 100,000 rows and 10 MiB at most.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: {type: string, examples: [alpha]}
+        - name: settlement_id
+          in: query
+          required: true
+          description: The provider's name for this settlement
+          schema: {type: string, minLength: 1, maxLength: 100}
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: {type: string}
+      responses:
+        "202":
+          description: The settlement
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Settlement"}
+        default: {$ref: "#/components/responses/Problem"}
+    get:
+      tags: [Admin]
+      operationId: listSettlements
+      summary: List settlements, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+      responses:
+        "200":
+          description: One page of settlements
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/settlements/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Admin]
+      operationId: getSettlement
+      summary: Get a settlement with the number of rows per result
+      responses:
+        "200":
+          description: The settlement
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Settlement"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/exceptions:
+    get:
+      tags: [Admin]
+      operationId: listExceptions
+      summary: List what a person must decide, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - name: status
+          in: query
+          schema: {$ref: "#/components/schemas/ExceptionStatus"}
+      responses:
+        "200":
+          description: One page of exceptions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ExceptionList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/exceptions/{id}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Admin]
+      operationId: resolveException
+      summary: Resolve an exception and correct the books
+      description: |
+        | Kind | Allowed actions |
+        |---|---|
+        | `missing_in_truerail`, `amount_mismatch`, `status_mismatch`, `duplicate` | `write_off`, `provider_receivable` |
+        | `missing_at_provider` | `write_off` |
+        | `unresolved_operation` | `mark_processed`, `mark_not_processed` |
+        | `provider_contradiction` | `none` |
+
+        `write_off` books the amount as a cost or a gain. `provider_receivable` books it as a debt that the
+        provider will pay. `mark_processed` and `mark_not_processed` record what the provider's support said
+        about an operation that its API cannot confirm.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ResolveException"}
+      responses:
+        "200":
+          description: The resolved exception
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Exception"}
+        default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:
     apiKey:
@@ -610,7 +731,7 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [id, kind, provider, state, amount, attempts, provider_transaction_id, decline_code, error, needs_review, created_at, updated_at]
+            required: [id, kind, provider, state, amount, attempts, provider_transaction_id, decline_code, error, created_at, updated_at]
             properties:
               id: {type: string, format: uuid, description: The reference sent to the provider}
               kind: {type: string, enum: [authorize, capture, void, refund]}
@@ -621,7 +742,6 @@ components:
               provider_transaction_id: {type: [string, "null"]}
               decline_code: {type: [string, "null"]}
               error: {type: [string, "null"]}
-              needs_review: {type: boolean}
               created_at: {type: string, format: date-time}
               updated_at: {type: string, format: date-time}
         refunds: {type: array, items: {$ref: "#/components/schemas/Refund"}}
@@ -823,6 +943,87 @@ components:
       required: [rules]
       properties:
         rules: {type: array, maxItems: 50, items: {$ref: "#/components/schemas/RoutingRule"}}
+    LedgerAccountList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [account, owner, currency, normal_side, balance]
+            properties:
+              account: {type: string, enum: [provider_receivable, bank, provider_fee_expense, suspense, merchant_payable, refund_reserve, fee_revenue]}
+              owner: {type: string, description: The provider. Empty for other accounts.}
+              currency: {$ref: "#/components/schemas/Currency"}
+              normal_side: {type: string, enum: [debit, credit]}
+              balance: {type: integer, format: int64, description: Positive on the account's normal side}
+    Settlement:
+      type: object
+      additionalProperties: false
+      required: [id, provider, settlement_id, created_at, pending, matched, missing_in_truerail, amount_mismatch, status_mismatch, duplicate]
+      properties:
+        id: {type: string, format: uuid}
+        provider: {type: string}
+        settlement_id: {type: string}
+        created_at: {type: string, format: date-time}
+        pending: {type: integer, format: int64}
+        matched: {type: integer, format: int64}
+        missing_in_truerail: {type: integer, format: int64}
+        amount_mismatch: {type: integer, format: int64}
+        status_mismatch: {type: integer, format: int64}
+        duplicate: {type: integer, format: int64}
+    SettlementList:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Settlement"}}
+        has_more: {type: boolean}
+    ExceptionStatus:
+      type: string
+      enum: [open, resolved]
+    ExceptionAction:
+      type: string
+      enum: [none, write_off, provider_receivable, mark_processed, mark_not_processed]
+    Exception:
+      type: object
+      additionalProperties: false
+      required: [id, kind, status, provider, currency, amount, detail, operation_id, payment_id, action, note, resolved_by, created_at, resolved_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind:
+          type: string
+          enum: [missing_in_truerail, amount_mismatch, status_mismatch, duplicate, missing_at_provider, unresolved_operation, provider_contradiction]
+        status: {$ref: "#/components/schemas/ExceptionStatus"}
+        provider: {type: string}
+        currency: {$ref: "#/components/schemas/Currency"}
+        amount: {type: integer, format: int64, description: What the provider still owes. Negative if it paid too much.}
+        detail: {type: string}
+        operation_id: {type: [string, "null"], format: uuid}
+        payment_id: {type: [string, "null"], format: uuid}
+        action: {type: [string, "null"]}
+        note: {type: [string, "null"]}
+        resolved_by: {type: [string, "null"], format: uuid, description: An API key. Null if Truerail resolved the exception itself.}
+        created_at: {type: string, format: date-time}
+        resolved_at: {type: [string, "null"], format: date-time}
+    ExceptionList:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Exception"}}
+        has_more: {type: boolean}
+    ResolveException:
+      type: object
+      additionalProperties: false
+      required: [action, note]
+      properties:
+        action: {$ref: "#/components/schemas/ExceptionAction"}
+        note: {type: string, minLength: 1, maxLength: 1000}
+        provider_transaction_id: {type: string, minLength: 1, maxLength: 100, description: Required by `mark_processed`}
     LedgerIntegrity:
       type: object
       additionalProperties: false

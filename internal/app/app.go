@@ -20,6 +20,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
 	"github.com/ishvinder-singh/truerail/internal/provider"
+	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
@@ -66,6 +67,7 @@ type Core struct {
 	Router   *routing.Router
 	Payments *payment.Service
 	Webhooks *webhook.Service
+	Recon    *recon.Service
 }
 
 func (c *Core) Close() error {
@@ -100,6 +102,7 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	if settings.StaleAfter <= settings.SendTimeout {
 		return nil, errors.New("STALE_AFTER must be longer than PROVIDER_TIMEOUT")
 	}
+	missingAfter := env.Duration("SETTLEMENT_MISSING_AFTER", 48*time.Hour)
 	if err := env.Err(); err != nil {
 		return nil, err
 	}
@@ -121,9 +124,10 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	}
 	router := routing.NewRouter(pool, names)
 	tracker := health.NewTracker(client, names, health.DefaultConfig(), log)
+	payments := payment.NewService(pool, providers, router, tracker, settings, log)
 	return &Core{
-		Pool: pool, Redis: client, Router: router,
-		Payments: payment.NewService(pool, providers, router, tracker, settings, log),
+		Pool: pool, Redis: client, Router: router, Payments: payments,
+		Recon:    recon.NewService(pool, payments, names, missingAfter, log),
 		Webhooks: webhook.NewService(pool, cipher, webhooks, log),
 	}, nil
 }

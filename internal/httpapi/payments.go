@@ -213,7 +213,6 @@ type timelineOperation struct {
 	ProviderTransactionID *string   `json:"provider_transaction_id"`
 	DeclineCode           *string   `json:"decline_code"`
 	Error                 *string   `json:"error"`
-	NeedsReview           bool      `json:"needs_review"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
@@ -254,7 +253,7 @@ func (s *Server) readTimeline(ctx context.Context, merchant, id uuid.UUID) (time
 		out.Operations = append(out.Operations, timelineOperation{
 			ID: op.ID, Kind: op.Kind, Provider: op.Provider, State: op.State, Amount: op.Amount, Attempts: op.Attempts,
 			ProviderTransactionID: op.ProviderTransactionID, DeclineCode: op.DeclineCode, Error: op.Error,
-			NeedsReview: op.NeedsReview, CreatedAt: op.CreatedAt.UTC(), UpdatedAt: op.UpdatedAt.UTC(),
+			CreatedAt: op.CreatedAt.UTC(), UpdatedAt: op.UpdatedAt.UTC(),
 		})
 	}
 	refunds, err := q.ListRefunds(ctx, id)

@@ -18,15 +18,18 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/merchant"
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
+	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 const (
-	maxBodyBytes = 64 << 10
-	readyTimeout = 2 * time.Second
+	maxBodyBytes       = 64 << 10
+	maxSettlementBytes = 10 << 20
+	readyTimeout       = 2 * time.Second
 
 	adminPrefix           = "/v1/admin/"
+	settlementsPath       = adminPrefix + "settlements"
 	providerWebhookPrefix = "/v1/provider-webhooks/"
 )
 
@@ -37,6 +40,7 @@ type Server struct {
 	Router    *routing.Router
 	Limiter   *ratelimit.Limiter
 	Webhooks  *webhook.Service
+	Recon     *recon.Service
 	// ProviderSecrets sign inbound webhooks, by provider name.
 	ProviderSecrets map[string]string
 	Log             *slog.Logger
@@ -60,7 +64,18 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("GET /docs/", v5emb.New("Truerail API", "/openapi.yaml", "/docs/"))
 	mux.Handle("GET /docs", http.RedirectHandler("/docs/", http.StatusMovedPermanently))
-	return s.observe(s.recover(http.MaxBytesHandler(problemsForUnmatched(s, mux), maxBodyBytes)))
+	return s.observe(s.recover(limitBody(problemsForUnmatched(s, mux))))
+}
+
+func limitBody(next http.Handler) http.Handler {
+	normal, settlement := http.MaxBytesHandler(next, maxBodyBytes), http.MaxBytesHandler(next, maxSettlementBytes)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == settlementsPath {
+			settlement.ServeHTTP(w, r)
+			return
+		}
+		normal.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {

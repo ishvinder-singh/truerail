@@ -38,3 +38,6 @@ CREATE TABLE IF NOT EXISTS calls (
     count     integer NOT NULL,
     PRIMARY KEY (provider, reference)
 );
+
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS settlement_id text;
+CREATE INDEX IF NOT EXISTS operations_settlement_idx ON operations (provider, settlement_id, created_at);

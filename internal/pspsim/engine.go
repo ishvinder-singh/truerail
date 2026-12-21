@@ -25,6 +25,8 @@ const (
 	Capture   Kind = "capture"
 	Void      Kind = "void"
 	Refund    Kind = "refund"
+	// Settlement is not an operation. Tokens use it to plant errors in settlement files.
+	Settlement Kind = "settlement"
 )
 
 const (

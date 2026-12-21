@@ -55,18 +55,147 @@ func (e Currency) Valid() bool {
 	}
 }
 
+// Defines values for ExceptionKind.
+const (
+	AmountMismatch        ExceptionKind = "amount_mismatch"
+	Duplicate             ExceptionKind = "duplicate"
+	MissingAtProvider     ExceptionKind = "missing_at_provider"
+	MissingInTruerail     ExceptionKind = "missing_in_truerail"
+	ProviderContradiction ExceptionKind = "provider_contradiction"
+	StatusMismatch        ExceptionKind = "status_mismatch"
+	UnresolvedOperation   ExceptionKind = "unresolved_operation"
+)
+
+// Valid indicates whether the value is a known member of the ExceptionKind enum.
+func (e ExceptionKind) Valid() bool {
+	switch e {
+	case AmountMismatch:
+		return true
+	case Duplicate:
+		return true
+	case MissingAtProvider:
+		return true
+	case MissingInTruerail:
+		return true
+	case ProviderContradiction:
+		return true
+	case StatusMismatch:
+		return true
+	case UnresolvedOperation:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExceptionAction.
+const (
+	ExceptionActionMarkNotProcessed   ExceptionAction = "mark_not_processed"
+	ExceptionActionMarkProcessed      ExceptionAction = "mark_processed"
+	ExceptionActionNone               ExceptionAction = "none"
+	ExceptionActionProviderReceivable ExceptionAction = "provider_receivable"
+	ExceptionActionWriteOff           ExceptionAction = "write_off"
+)
+
+// Valid indicates whether the value is a known member of the ExceptionAction enum.
+func (e ExceptionAction) Valid() bool {
+	switch e {
+	case ExceptionActionMarkNotProcessed:
+		return true
+	case ExceptionActionMarkProcessed:
+		return true
+	case ExceptionActionNone:
+		return true
+	case ExceptionActionProviderReceivable:
+		return true
+	case ExceptionActionWriteOff:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExceptionStatus.
+const (
+	Open     ExceptionStatus = "open"
+	Resolved ExceptionStatus = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the ExceptionStatus enum.
+func (e ExceptionStatus) Valid() bool {
+	switch e {
+	case Open:
+		return true
+	case Resolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LedgerAccountListDataAccount.
+const (
+	LedgerAccountListDataAccountBank               LedgerAccountListDataAccount = "bank"
+	LedgerAccountListDataAccountFeeRevenue         LedgerAccountListDataAccount = "fee_revenue"
+	LedgerAccountListDataAccountMerchantPayable    LedgerAccountListDataAccount = "merchant_payable"
+	LedgerAccountListDataAccountProviderFeeExpense LedgerAccountListDataAccount = "provider_fee_expense"
+	LedgerAccountListDataAccountProviderReceivable LedgerAccountListDataAccount = "provider_receivable"
+	LedgerAccountListDataAccountRefundReserve      LedgerAccountListDataAccount = "refund_reserve"
+	LedgerAccountListDataAccountSuspense           LedgerAccountListDataAccount = "suspense"
+)
+
+// Valid indicates whether the value is a known member of the LedgerAccountListDataAccount enum.
+func (e LedgerAccountListDataAccount) Valid() bool {
+	switch e {
+	case LedgerAccountListDataAccountBank:
+		return true
+	case LedgerAccountListDataAccountFeeRevenue:
+		return true
+	case LedgerAccountListDataAccountMerchantPayable:
+		return true
+	case LedgerAccountListDataAccountProviderFeeExpense:
+		return true
+	case LedgerAccountListDataAccountProviderReceivable:
+		return true
+	case LedgerAccountListDataAccountRefundReserve:
+		return true
+	case LedgerAccountListDataAccountSuspense:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LedgerAccountListDataNormalSide.
+const (
+	LedgerAccountListDataNormalSideCredit LedgerAccountListDataNormalSide = "credit"
+	LedgerAccountListDataNormalSideDebit  LedgerAccountListDataNormalSide = "debit"
+)
+
+// Valid indicates whether the value is a known member of the LedgerAccountListDataNormalSide enum.
+func (e LedgerAccountListDataNormalSide) Valid() bool {
+	switch e {
+	case LedgerAccountListDataNormalSideCredit:
+		return true
+	case LedgerAccountListDataNormalSideDebit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LedgerEntryListDataAccount.
 const (
-	MerchantPayable LedgerEntryListDataAccount = "merchant_payable"
-	RefundReserve   LedgerEntryListDataAccount = "refund_reserve"
+	LedgerEntryListDataAccountMerchantPayable LedgerEntryListDataAccount = "merchant_payable"
+	LedgerEntryListDataAccountRefundReserve   LedgerEntryListDataAccount = "refund_reserve"
 )
 
 // Valid indicates whether the value is a known member of the LedgerEntryListDataAccount enum.
 func (e LedgerEntryListDataAccount) Valid() bool {
 	switch e {
-	case MerchantPayable:
+	case LedgerEntryListDataAccountMerchantPayable:
 		return true
-	case RefundReserve:
+	case LedgerEntryListDataAccountRefundReserve:
 		return true
 	default:
 		return false
@@ -75,16 +204,16 @@ func (e LedgerEntryListDataAccount) Valid() bool {
 
 // Defines values for LedgerEntryListDataSide.
 const (
-	Credit LedgerEntryListDataSide = "credit"
-	Debit  LedgerEntryListDataSide = "debit"
+	LedgerEntryListDataSideCredit LedgerEntryListDataSide = "credit"
+	LedgerEntryListDataSideDebit  LedgerEntryListDataSide = "debit"
 )
 
 // Valid indicates whether the value is a known member of the LedgerEntryListDataSide enum.
 func (e LedgerEntryListDataSide) Valid() bool {
 	switch e {
-	case Credit:
+	case LedgerEntryListDataSideCredit:
 		return true
-	case Debit:
+	case LedgerEntryListDataSideDebit:
 		return true
 	default:
 		return false
@@ -356,6 +485,64 @@ type DailyReport struct {
 	} `json:"data"`
 }
 
+// Exception defines model for Exception.
+type Exception struct {
+	Action *string `json:"action"`
+
+	// Amount What the provider still owes. Negative if it paid too much.
+	Amount      int64         `json:"amount"`
+	CreatedAt   time.Time     `json:"created_at"`
+	Currency    Currency      `json:"currency"`
+	Detail      string        `json:"detail"`
+	Id          uuid.UUID     `json:"id"`
+	Kind        ExceptionKind `json:"kind"`
+	Note        *string       `json:"note"`
+	OperationId *uuid.UUID    `json:"operation_id"`
+	PaymentId   *uuid.UUID    `json:"payment_id"`
+	Provider    string        `json:"provider"`
+	ResolvedAt  *time.Time    `json:"resolved_at"`
+
+	// ResolvedBy An API key. Null if Truerail resolved the exception itself.
+	ResolvedBy *uuid.UUID      `json:"resolved_by"`
+	Status     ExceptionStatus `json:"status"`
+}
+
+// ExceptionKind defines model for Exception.Kind.
+type ExceptionKind string
+
+// ExceptionAction defines model for ExceptionAction.
+type ExceptionAction string
+
+// ExceptionList defines model for ExceptionList.
+type ExceptionList struct {
+	Data    []Exception `json:"data"`
+	HasMore bool        `json:"has_more"`
+}
+
+// ExceptionStatus defines model for ExceptionStatus.
+type ExceptionStatus string
+
+// LedgerAccountList defines model for LedgerAccountList.
+type LedgerAccountList struct {
+	Data []struct {
+		Account LedgerAccountListDataAccount `json:"account"`
+
+		// Balance Positive on the account's normal side
+		Balance    int64                           `json:"balance"`
+		Currency   Currency                        `json:"currency"`
+		NormalSide LedgerAccountListDataNormalSide `json:"normal_side"`
+
+		// Owner The provider. Empty for other accounts.
+		Owner string `json:"owner"`
+	} `json:"data"`
+}
+
+// LedgerAccountListDataAccount defines model for LedgerAccountList.Data.Account.
+type LedgerAccountListDataAccount string
+
+// LedgerAccountListDataNormalSide defines model for LedgerAccountList.Data.NormalSide.
+type LedgerAccountListDataNormalSide string
+
 // LedgerEntryList defines model for LedgerEntryList.
 type LedgerEntryList struct {
 	Data []struct {
@@ -513,6 +700,15 @@ type Refund struct {
 // RefundStatus defines model for Refund.Status.
 type RefundStatus string
 
+// ResolveException defines model for ResolveException.
+type ResolveException struct {
+	Action ExceptionAction `json:"action"`
+	Note   string          `json:"note"`
+
+	// ProviderTransactionId Required by `mark_processed`
+	ProviderTransactionId *string `json:"provider_transaction_id,omitempty"`
+}
+
 // RoutingRule defines model for RoutingRule.
 type RoutingRule struct {
 	Currency  *Currency `json:"currency,omitempty"`
@@ -528,6 +724,26 @@ type RoutingRules struct {
 	Rules []RoutingRule `json:"rules"`
 }
 
+// Settlement defines model for Settlement.
+type Settlement struct {
+	AmountMismatch    int64     `json:"amount_mismatch"`
+	CreatedAt         time.Time `json:"created_at"`
+	Duplicate         int64     `json:"duplicate"`
+	Id                uuid.UUID `json:"id"`
+	Matched           int64     `json:"matched"`
+	MissingInTruerail int64     `json:"missing_in_truerail"`
+	Pending           int64     `json:"pending"`
+	Provider          string    `json:"provider"`
+	SettlementId      string    `json:"settlement_id"`
+	StatusMismatch    int64     `json:"status_mismatch"`
+}
+
+// SettlementList defines model for SettlementList.
+type SettlementList struct {
+	Data    []Settlement `json:"data"`
+	HasMore bool         `json:"has_more"`
+}
+
 // Timeline defines model for Timeline.
 type Timeline struct {
 	Operations []struct {
@@ -540,7 +756,6 @@ type Timeline struct {
 		// Id The reference sent to the provider
 		Id                    uuid.UUID               `json:"id"`
 		Kind                  TimelineOperationsKind  `json:"kind"`
-		NeedsReview           bool                    `json:"needs_review"`
 		Provider              string                  `json:"provider"`
 		ProviderTransactionId *string                 `json:"provider_transaction_id"`
 		State                 TimelineOperationsState `json:"state"`
@@ -627,6 +842,31 @@ type Limit = int32
 // StartingAfter defines model for StartingAfter.
 type StartingAfter = uuid.UUID
 
+// ListExceptionsParams defines parameters for ListExceptions.
+type ListExceptionsParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// StartingAfter The `id` of the last item on the previous page
+	StartingAfter *StartingAfter   `form:"starting_after,omitempty" json:"starting_after,omitempty"`
+	Status        *ExceptionStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListSettlementsParams defines parameters for ListSettlements.
+type ListSettlementsParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// StartingAfter The `id` of the last item on the previous page
+	StartingAfter *StartingAfter `form:"starting_after,omitempty" json:"starting_after,omitempty"`
+}
+
+// ImportSettlementParams defines parameters for ImportSettlement.
+type ImportSettlementParams struct {
+	Provider string `form:"provider" json:"provider"`
+
+	// SettlementId The provider's name for this settlement
+	SettlementId string `form:"settlement_id" json:"settlement_id"`
+}
+
 // ListLedgerEntriesParams defines parameters for ListLedgerEntries.
 type ListLedgerEntriesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -690,6 +930,9 @@ type ListWebhookDeliveriesParams struct {
 	StartingAfter *StartingAfter `form:"starting_after,omitempty" json:"starting_after,omitempty"`
 }
 
+// ResolveExceptionJSONRequestBody defines body for ResolveException for application/json ContentType.
+type ResolveExceptionJSONRequestBody = ResolveException
+
 // CreateMerchantJSONRequestBody defines body for CreateMerchant for application/json ContentType.
 type CreateMerchantJSONRequestBody = CreateMerchant
 
@@ -725,6 +968,15 @@ type ServerInterface interface {
 	// RevokeApiKey Revoke an API key
 	// (DELETE /v1/admin/api-keys/{id})
 	RevokeApiKey(w http.ResponseWriter, r *http.Request, id ID)
+	// ListExceptions List what a person must decide, newest first
+	// (GET /v1/admin/exceptions)
+	ListExceptions(w http.ResponseWriter, r *http.Request, params ListExceptionsParams)
+	// ResolveException Resolve an exception and correct the books
+	// (POST /v1/admin/exceptions/{id}/resolve)
+	ResolveException(w http.ResponseWriter, r *http.Request, id ID)
+	// ListLedgerAccounts Show the balance of every account, with merchants added together
+	// (GET /v1/admin/ledger/accounts)
+	ListLedgerAccounts(w http.ResponseWriter, r *http.Request)
 	// CheckLedgerIntegrity Recompute the ledger and report any mismatch
 	// (GET /v1/admin/ledger/integrity)
 	CheckLedgerIntegrity(w http.ResponseWriter, r *http.Request)
@@ -743,6 +995,15 @@ type ServerInterface interface {
 	// ReplaceRoutingRules Replace a merchant's routing rules
 	// (PUT /v1/admin/merchants/{id}/routing-rules)
 	ReplaceRoutingRules(w http.ResponseWriter, r *http.Request, id ID)
+	// ListSettlements List settlements, newest first
+	// (GET /v1/admin/settlements)
+	ListSettlements(w http.ResponseWriter, r *http.Request, params ListSettlementsParams)
+	// ImportSettlement Import a provider's settlement file
+	// (POST /v1/admin/settlements)
+	ImportSettlement(w http.ResponseWriter, r *http.Request, params ImportSettlementParams)
+	// GetSettlement Get a settlement with the number of rows per result
+	// (GET /v1/admin/settlements/{id})
+	GetSettlement(w http.ResponseWriter, r *http.Request, id ID)
 	// GetBalances Show the merchant's balance in each currency
 	// (GET /v1/balances)
 	GetBalances(w http.ResponseWriter, r *http.Request)
@@ -828,6 +1089,105 @@ func (siw *ServerInterfaceWrapper) RevokeApiKey(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeApiKey(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListExceptions operation middleware
+func (siw *ServerInterfaceWrapper) ListExceptions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListExceptionsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "starting_after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "starting_after", r.URL.Query(), &params.StartingAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "starting_after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "starting_after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListExceptions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveException operation middleware
+func (siw *ServerInterfaceWrapper) ResolveException(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveException(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLedgerAccounts operation middleware
+func (siw *ServerInterfaceWrapper) ListLedgerAccounts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLedgerAccounts(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -948,6 +1308,124 @@ func (siw *ServerInterfaceWrapper) ReplaceRoutingRules(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReplaceRoutingRules(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSettlements operation middleware
+func (siw *ServerInterfaceWrapper) ListSettlements(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSettlementsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "starting_after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "starting_after", r.URL.Query(), &params.StartingAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "starting_after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "starting_after", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSettlements(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportSettlement operation middleware
+func (siw *ServerInterfaceWrapper) ImportSettlement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ImportSettlementParams
+
+	// ------------- Required query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "settlement_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "settlement_id", r.URL.Query(), &params.SettlementId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "settlement_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "settlement_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportSettlement(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSettlement operation middleware
+func (siw *ServerInterfaceWrapper) GetSettlement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSettlement(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1785,6 +2263,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/merchants/{id}/routing-rules", wrapper.GetRoutingRules)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/merchants/{id}/routing-rules", wrapper.ReplaceRoutingRules)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/ledger/integrity", wrapper.CheckLedgerIntegrity)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/ledger/accounts", wrapper.ListLedgerAccounts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settlements", wrapper.ListSettlements)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/settlements", wrapper.ImportSettlement)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settlements/{id}", wrapper.GetSettlement)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/exceptions", wrapper.ListExceptions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/exceptions/{id}/resolve", wrapper.ResolveException)
 
 	return m
 }

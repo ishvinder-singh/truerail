@@ -30,6 +30,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/pspsim"
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
+	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/testkit"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
@@ -43,6 +44,8 @@ type apiFixture struct {
 	merchants *merchant.Service
 	payments  *payment.Service
 	webhooks  *webhook.Service
+	recon     *recon.Service
+	simulator string
 }
 
 type fixtureOptions struct {
@@ -84,9 +87,10 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	payments := payment.NewService(db.App, providers, router, health.NewTracker(o.redis, names, health.DefaultConfig(), log), settings, log)
 	server := &httpapi.Server{
-		Pool: db.App, Merchants: merchants, Router: router, Log: log,
-		Payments:        payment.NewService(db.App, providers, router, health.NewTracker(o.redis, names, health.DefaultConfig(), log), settings, log),
+		Pool: db.App, Merchants: merchants, Router: router, Log: log, Payments: payments,
+		Recon:           recon.NewService(db.App, payments, names, time.Hour, log),
 		Limiter:         ratelimit.NewLimiter(o.redis, 1, o.burst),
 		Webhooks:        webhook.NewService(db.App, cipher, webhook.DefaultConfig(), log),
 		ProviderSecrets: map[string]string{"alpha": "hook-secret", "bravo": "hook-secret"},
@@ -113,7 +117,7 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 	}
 	return &apiFixture{
 		db: db, url: httpServer.URL, contract: contract, admin: admin.Secret, merchants: merchants,
-		payments: server.Payments, webhooks: server.Webhooks,
+		payments: payments, webhooks: server.Webhooks, recon: server.Recon, simulator: simServer.URL,
 	}
 }
 

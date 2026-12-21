@@ -58,6 +58,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /bravo/transactions", s.authenticated(s.bravoExecute))
 	mux.Handle("GET /bravo/transactions", s.authenticated(s.bravoLookup))
 	mux.HandleFunc("PUT /sim/fault-rate", s.setFaultRate)
+	mux.HandleFunc("POST /sim/settlements/{provider}", s.closeSettlement)
+	mux.HandleFunc("GET /sim/settlements/{provider}/{id}", s.getSettlement)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	return mux
 }

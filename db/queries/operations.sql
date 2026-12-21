@@ -23,7 +23,6 @@ SET state                   = @state,
     next_run_at             = now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8),
     attempts                = @attempts,
     follow_ups_left         = @follow_ups_left,
-    needs_review            = @needs_review OR needs_review,
     updated_at              = now()
 WHERE id = @id
 RETURNING *;
@@ -68,8 +67,3 @@ WHERE id = @id AND provider = @provider AND state IN ('unknown', 'failed', 'decl
 UPDATE provider_operations
 SET next_run_at = NULL
 WHERE id = @id AND state NOT IN ('pending', 'unknown');
-
--- name: FlagOperationForReview :exec
-UPDATE provider_operations
-SET needs_review = true, error = @error, updated_at = now()
-WHERE id = @id;

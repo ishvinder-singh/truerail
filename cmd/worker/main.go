@@ -21,6 +21,8 @@ const (
 	operationBatch     = 50
 	authorizationBatch = 100
 	deliveryBatch      = 50
+	settlementBatch    = 20
+	missingBatch       = 1000
 
 	keyRetention = 7 * 24 * time.Hour
 	// Longer than Kafka keeps an event, so a repeated one is always recognised.
@@ -75,6 +77,12 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	})
 	start("webhooks", 200*time.Millisecond, func(ctx context.Context) (int, error) {
 		return core.Webhooks.SendDue(ctx, deliveryBatch)
+	})
+	start("settlement rows", time.Second, func(ctx context.Context) (int, error) {
+		return core.Recon.ProcessPending(ctx, settlementBatch)
+	})
+	start("missing settlements", time.Minute, func(ctx context.Context) (int, error) {
+		return core.Recon.FlagMissing(ctx, missingBatch)
 	})
 	start("cleanup", time.Hour, func(ctx context.Context) (int, error) {
 		q := dbgen.New(core.Pool)

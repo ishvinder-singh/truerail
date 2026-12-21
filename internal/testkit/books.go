@@ -33,7 +33,8 @@ func CompareBooks(ctx context.Context, app, simulator *pgxpool.Pool) ([]string, 
 		SELECT p.id, p.status, p.amount_captured, p.amount_refunded, p.amount_refund_pending,
 		       array_agg(o.id) FILTER (WHERE o.kind = 'authorize') AS references,
 		       count(*) FILTER (WHERE o.state IN ('pending', 'unknown')) AS unresolved,
-		       count(*) FILTER (WHERE o.needs_review) AS in_review
+		       count(*) FILTER (WHERE EXISTS (
+		           SELECT FROM exceptions e WHERE e.operation_id = o.id AND e.status = 'open')) AS exceptions
 		FROM payments p LEFT JOIN provider_operations o ON o.payment_id = p.id
 		GROUP BY p.id`)
 	if err != nil {
@@ -41,12 +42,12 @@ func CompareBooks(ctx context.Context, app, simulator *pgxpool.Pool) ([]string, 
 	}
 	var id uuid.UUID
 	var status string
-	var captured, refunded, refundPending, unresolved, inReview int64
+	var captured, refunded, refundPending, unresolved, exceptions int64
 	var references []uuid.UUID
 	known := make(map[uuid.UUID]bool)
-	_, err = pgx.ForEachRow(rows, []any{&id, &status, &captured, &refunded, &refundPending, &references, &unresolved, &inReview}, func() error {
-		if unresolved > 0 || inReview > 0 || refundPending > 0 {
-			report("payment %s (%s): %d unresolved operations, %d in review, %d refund pending", id, status, unresolved, inReview, refundPending)
+	_, err = pgx.ForEachRow(rows, []any{&id, &status, &captured, &refunded, &refundPending, &references, &unresolved, &exceptions}, func() error {
+		if unresolved > 0 || exceptions > 0 || refundPending > 0 {
+			report("payment %s (%s): %d unresolved operations, %d with open exceptions, %d refund pending", id, status, unresolved, exceptions, refundPending)
 		}
 		var surviving []providerCharge
 		for _, reference := range references {

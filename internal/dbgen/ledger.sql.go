@@ -117,6 +117,50 @@ func (q *Queries) InsertLedgerTransaction(ctx context.Context, arg InsertLedgerT
 	return result.RowsAffected(), nil
 }
 
+const listAccountTotals = `-- name: ListAccountTotals :many
+SELECT a.kind, a.currency, CASE WHEN a.kind IN ('merchant_payable', 'refund_reserve') THEN '' ELSE a.owner END::text AS owner,
+       a.normal_side,
+       coalesce(sum(CASE WHEN e.side = a.normal_side THEN e.amount ELSE -e.amount END), 0)::bigint AS balance
+FROM ledger_accounts a
+LEFT JOIN ledger_entries e ON e.account_id = a.id
+GROUP BY 1, 2, 3, 4
+ORDER BY 2, 1, 3
+`
+
+type ListAccountTotalsRow struct {
+	Kind       string
+	Currency   string
+	Owner      string
+	NormalSide string
+	Balance    int64
+}
+
+func (q *Queries) ListAccountTotals(ctx context.Context) ([]ListAccountTotalsRow, error) {
+	rows, err := q.db.Query(ctx, listAccountTotals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountTotalsRow{}
+	for rows.Next() {
+		var i ListAccountTotalsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Currency,
+			&i.Owner,
+			&i.NormalSide,
+			&i.Balance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLedgerBalanceDrift = `-- name: ListLedgerBalanceDrift :many
 SELECT a.kind, a.owner, a.currency, b.balance AS stored, coalesce(s.balance, 0)::bigint AS computed
 FROM ledger_balances b

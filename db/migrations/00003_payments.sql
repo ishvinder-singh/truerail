@@ -111,7 +111,6 @@ CREATE TABLE provider_operations (
     next_run_at             timestamptz,
     attempts                integer     NOT NULL DEFAULT 0,
     follow_ups_left         integer     NOT NULL DEFAULT 0,
-    needs_review            boolean     NOT NULL DEFAULT false,
     created_at              timestamptz NOT NULL DEFAULT now(),
     updated_at              timestamptz NOT NULL DEFAULT now(),
     CHECK ((kind = 'authorize') = (target_operation_id IS NULL)),
@@ -123,7 +122,6 @@ CREATE TABLE provider_operations (
 
 CREATE INDEX provider_operations_payment_idx ON provider_operations (payment_id, id);
 CREATE INDEX provider_operations_due_idx ON provider_operations (next_run_at) WHERE next_run_at IS NOT NULL;
-CREATE INDEX provider_operations_review_idx ON provider_operations (created_at) WHERE needs_review;
 
 CREATE UNIQUE INDEX one_live_authorization_per_payment ON provider_operations (payment_id)
     WHERE kind = 'authorize' AND state IN ('pending', 'unknown', 'succeeded');

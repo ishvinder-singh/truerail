@@ -21,6 +21,11 @@ import (
 // blocked. Blocking earlier would turn slow approvals into failures.
 const cancelAfterLookups = 2
 
+const (
+	ExceptionUnresolved    = "unresolved_operation"
+	ExceptionContradiction = "provider_contradiction"
+)
+
 // drive makes the call for op and every call that follows from its result. After
 // the deadline it leaves the next call to the worker.
 func (s *Service) drive(ctx context.Context, op dbgen.ProviderOperation, deadline time.Time) error {
@@ -97,18 +102,17 @@ func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Resul
 		}
 		state, effect := transition(provider.Kind(op.Kind), op.State, result.Outcome)
 		switch effect {
-		case effectNone:
-			if err := q.ClearNextRun(ctx, id); err != nil {
-				return fmt.Errorf("clear next run: %w", err)
-			}
-			return nil
 		case effectConflict:
 			s.log.ErrorContext(ctx, "provider contradicts a recorded result",
 				"operation", id, "state", op.State, "outcome", result.Outcome)
-			if err := q.FlagOperationForReview(ctx, dbgen.FlagOperationForReviewParams{
-				ID: id, Error: new("provider later reported " + string(result.Outcome)),
-			}); err != nil {
-				return fmt.Errorf("flag operation: %w", err)
+			detail := fmt.Sprintf("the operation is %s, but the provider later reported %s", op.State, result.Outcome)
+			if err := raise(ctx, q, op, ExceptionContradiction, detail); err != nil {
+				return err
+			}
+			fallthrough
+		case effectNone:
+			if err := q.ClearNextRun(ctx, id); err != nil {
+				return fmt.Errorf("clear next run: %w", err)
 			}
 			return nil
 		case effectRecord:
@@ -165,10 +169,35 @@ func (s *Service) record(ctx context.Context, q *dbgen.Queries, op dbgen.Provide
 		op.FollowUpsLeft = int32(len(s.config.FollowUps)) //nolint:gosec // A handful of configured delays.
 		runIn = &s.config.FollowUps[0]
 	}
-	if isUnresolved(op.State) && time.Since(op.CreatedAt) > s.config.ReviewAfter {
-		op.NeedsReview = true
+	if !isUnresolved(op.State) {
+		if err := q.CloseOperationExceptions(ctx, dbgen.CloseOperationExceptionsParams{
+			OperationID: &op.ID, Kind: ExceptionUnresolved, Note: new("the operation is now " + op.State),
+		}); err != nil {
+			return fmt.Errorf("close exceptions: %w", err)
+		}
+	} else if age := time.Since(op.CreatedAt); age > s.config.ReviewAfter {
+		if err := raise(ctx, q, op, ExceptionUnresolved, "the provider has not confirmed a result"); err != nil {
+			return err
+		}
 	}
 	return saveOperation(ctx, q, op, runIn)
+}
+
+// raise asks a person to look at op. It has no effect while the same exception is open.
+func raise(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOperation, kind, detail string) error {
+	if err := q.InsertException(ctx, dbgen.InsertExceptionParams{
+		Kind: kind, Provider: op.Provider, Currency: op.Currency, Detail: detail, OperationID: &op.ID,
+	}); err != nil {
+		return fmt.Errorf("raise exception: %w", err)
+	}
+	return nil
+}
+
+// Settle records a result that came from a settlement file or a person instead of the
+// provider's API.
+func (s *Service) Settle(ctx context.Context, operation uuid.UUID, result provider.Result) error {
+	_, err := s.apply(ctx, operation, result, applyOptions{recovering: true})
+	return err
 }
 
 func (s *Service) backoff(attempts int32) time.Duration {
