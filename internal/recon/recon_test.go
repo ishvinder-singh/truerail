@@ -510,6 +510,46 @@ func TestAdminSettlesALostRefund(t *testing.T) {
 	}
 }
 
+func TestAdminSettlesAVoid(t *testing.T) {
+	f := newFixture(t)
+	p, err := f.alpha.Create(t.Context(), f.request(), payment.CreateParams{
+		Amount: 1_000, Currency: money.EUR, CaptureMethod: payment.CaptureManual, Token: "tok_ok", Metadata: []byte("{}"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	settings := payment.DefaultConfig()
+	settings.RetryBase, settings.RetryMax, settings.ReviewAfter = 10*time.Millisecond, 10*time.Millisecond, 0
+	unreachable := payment.NewService(f.pool, []provider.Provider{
+		provider.NewAlpha(provider.Config{BaseURL: broken.URL, Timeout: settings.SendTimeout}),
+	}, route{"alpha"}, healthy{}, settings, quiet)
+	if _, err := unreachable.Cancel(t.Context(), f.request(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the void needs an admin", func() bool {
+		if _, err := unreachable.RunDue(t.Context(), 10); err != nil {
+			t.Fatal(err)
+		}
+		return len(f.exceptions(t, "open")) == 1
+	})
+	e := f.onlyException(t, "unresolved_operation", 0)
+	refused := recon.Resolution{Action: recon.ActionMarkNotProcessed, Note: "x", ResolvedBy: f.admin}
+	if err := f.recon.Resolve(t.Context(), e.ID, refused); !errors.Is(err, recon.ErrInvalidAction) {
+		t.Errorf("error = %v, want ErrInvalidAction", err)
+	}
+	f.resolve(t, e.ID, recon.ActionMarkProcessed)
+	if p, err = f.alpha.Get(t.Context(), f.merchant, p.ID); err != nil || p.Status != payment.StatusCancelled {
+		t.Errorf("payment is %s, %v, want cancelled", p.Status, err)
+	}
+	if n := f.sum(t, "SELECT count(*) FROM provider_operations WHERE next_run_at IS NOT NULL"); n != 0 {
+		t.Errorf("%d operations are still scheduled", n)
+	}
+}
+
 func TestExceptionClosesWhenTheProviderAnswers(t *testing.T) {
 	f := newFixture(t)
 	_, e := f.lostRefund(t)

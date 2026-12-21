@@ -79,10 +79,11 @@ curl -s -D headers.txt -o alpha.csv -X POST localhost:9090/sim/settlements/alpha
 ID=$(awk 'tolower($1) == "settlement-id:" {print $2}' headers.txt | tr -d '\r')
 curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: text/csv' --data-binary @alpha.csv \
   "localhost:8080/v1/admin/settlements?provider=alpha&settlement_id=$ID"; echo
+sleep 5
 curl -s -H "Authorization: Bearer $ADMIN" 'localhost:8080/v1/admin/exceptions?status=open'; echo
 ```
 
-One exception of kind `amount_mismatch` has the amount 5000. Query 6 shows 5000 in `suspense`, and `bank` holds what the provider paid. Resolve the exception with the ID from the last answer:
+The worker looks for new rows every few seconds. If the list is empty, repeat the last request. One exception of kind `amount_mismatch` has the amount 5000. Query 6 shows 5000 in `suspense`, and `bank` holds what the provider paid. Resolve the exception with the ID from the last answer:
 
 ```sh
 curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \

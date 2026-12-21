@@ -34,7 +34,7 @@ sequenceDiagram
 
 | Test | Result |
 |---|---|
-| `make chaos`: 10,000 payments with 15% faults while each container in turn gets SIGKILL, PostgreSQL included | 20 kills in 91 s. The ledger matched the providers' records to the cent, no payment existed twice, and the merchant received all 6,781 events |
+| `make chaos`: 10,000 payments with 15% faults while each container in turn gets SIGKILL, PostgreSQL included | 20 kills in 91 s. The test, acting as an admin, settled 13 lost `bravo` refunds with the provider's answer. Then the ledger matched the providers' records to the cent, no payment existed twice, and the merchant had all 6,781 events |
 | Every SQL statement fails once, in 13 payment actions, 30 endpoints and 8 reconciliation steps | A repeated request always finished the work with correct books |
 | `make load`: 300 payments per second on a laptop (Apple M4), simulator and databases included | p50 9.7 ms, p95 18.8 ms, p99 25.9 ms, no errors |
 | The same load on one merchant | p95 20.5 ms |
@@ -124,7 +124,7 @@ One case does need a person. `bravo` neither deduplicates refunds nor cancels th
 | `make cover` | Coverage, with minimums |
 | `make e2e`, `make postman`, `make load` | Need `make up` |
 | `make chaos` | Needs `make down` |
-| `make lint alerts vulnerabilities secrets` | Static checks, alert rule tests, known vulnerabilities, leaked secrets |
+| `make tools`, then `make lint alerts vulnerabilities secrets` | Static checks, alert rule tests, known vulnerabilities, leaked secrets |
 
 ## Limits
 
