@@ -1,0 +1,54 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errorlint
+    - exhaustive
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+    - unparam
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: true
+    errcheck:
+      exclude-functions:
+        - (*github.com/jackc/pgx/v5.Conn).Close
+    revive:
+      rules:
+        - name: context-as-argument
+        - name: error-naming
+        - name: error-return
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: unused-parameter
+        - name: var-naming
+    depguard:
+      rules:
+        ledger:
+          files: ["**/internal/ledger/*.go", "!$test"]
+          list-mode: lax
+          allow:
+            - github.com/ishvinder-singh/truerail/internal/dbgen
+            - github.com/ishvinder-singh/truerail/internal/money
+          deny:
+            - pkg: github.com/ishvinder-singh/truerail/internal
+              desc: the ledger must not depend on other domain packages
+  exclusions:
+    generated: strict
+    rules:
+      - path: (_test\.go|internal/testkit/)
+        linters: [gosec, noctx]
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/ishvinder-singh/truerail]
