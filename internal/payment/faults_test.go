@@ -93,7 +93,10 @@ func TestEveryStatementCanFail(t *testing.T) {
 func createWith(token string) func(*testing.T, *fixture) func() error {
 	return func(t *testing.T, f *fixture) func() error {
 		r := f.request()
-		return func() error { _, err := f.service.Create(t.Context(), r, params(token, payment.CaptureAutomatic)); return err }
+		return func() error {
+			_, err := f.service.Create(t.Context(), r, params(token, payment.CaptureAutomatic))
+			return err
+		}
 	}
 }
 

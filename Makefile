@@ -3,7 +3,7 @@ export GOBIN := $(CURDIR)/bin
 # A project of its own, so that the chaos run cannot touch the data of `make up`.
 CHAOS := docker compose --project-name truerail-chaos --file compose.yaml --file deploy/chaos.yaml
 
-.PHONY: up down reset tools generate lint alerts test cover vulnerabilities secrets e2e chaos load
+.PHONY: up down reset tools generate lint alerts test cover vulnerabilities secrets postman e2e chaos load
 
 up:
 	docker compose up --build --detach --wait --wait-timeout 120 api worker pspsim prometheus grafana jaeger
@@ -45,6 +45,10 @@ secrets:
 	docker run --rm --volume $(CURDIR):/repo:ro ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner /repo
 
 # Needs a stack started with `make up`.
+postman:
+	docker run --rm --network truerail_default --volume $(CURDIR)/postman:/etc/newman:ro postman/newman:6.1.3-alpine \
+		run truerail.postman_collection.json --env-var base_url=http://api:8080 --env-var simulator_url=http://pspsim:9090
+
 e2e:
 	go test -count=1 -tags e2e -run TestJourney -v ./test/e2e
 
@@ -56,5 +60,5 @@ chaos:
 
 # Needs a stack started with `make up`.
 load:
-	docker run --rm --network truerail_default --env BASE_URL=http://api:8080 --env RATE \
+	docker run --rm --network truerail_default --env BASE_URL=http://api:8080 --env RATE --env MERCHANTS \
 		--volume $(CURDIR)/test/load:/scripts:ro grafana/k6:2.4.0 run --quiet /scripts/payments.js

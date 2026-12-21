@@ -1,0 +1,19 @@
+# The default configuration keeps 100,000 traces in memory, which takes gigabytes.
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces: {receivers: [otlp], processors: [batch], exporters: [jaeger_storage_exporter]}
+extensions:
+  jaeger_query:
+    storage: {traces: memory}
+  jaeger_storage:
+    backends:
+      memory: {memory: {max_traces: 2000}}
+receivers:
+  otlp:
+    protocols:
+      http: {endpoint: "0.0.0.0:4318"}
+processors:
+  batch: {}
+exporters:
+  jaeger_storage_exporter: {trace_storage: memory}

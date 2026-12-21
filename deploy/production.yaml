@@ -1,0 +1,100 @@
+# Changes compose.yaml for a public server. See docs/DEPLOY.md.
+x-secrets: &secrets
+  DATABASE_URL: postgres://truerail_app:${APP_DB_PASSWORD:?}@postgres:5432/truerail?pool_max_conns=20
+  ALPHA_API_KEY: ${SIMULATOR_API_KEY:?}
+  BRAVO_API_KEY: ${SIMULATOR_API_KEY:?}
+  ALPHA_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?}
+  BRAVO_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?}
+  WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?}
+  WEBHOOK_ALLOW_PRIVATE: "false"
+  OTLP_TRACES_URL: ""
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    ports: ["80:80", "443:443", "443:443/udp"]
+    mem_limit: 128m
+    depends_on:
+      api: {condition: service_healthy}
+
+  postgres:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    ports: !reset []
+    mem_limit: 768m
+
+  redis:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 128m
+
+  kafka:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 1g
+
+  migrate:
+    image: ${TRUERAIL_IMAGE:?}
+    build: !reset null
+    environment:
+      DATABASE_URL: postgres://truerail:${POSTGRES_PASSWORD:?}@postgres:5432/truerail
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+
+  topics:
+    image: ${TRUERAIL_IMAGE:?}
+
+  # Its keys are public, so it must not run here.
+  seed:
+    profiles: [development]
+
+  pspsim:
+    image: ${TRUERAIL_IMAGE:?}
+    mem_limit: 128m
+    environment:
+      DATABASE_URL: postgres://truerail:${POSTGRES_PASSWORD:?}@postgres:5432/pspsim
+      API_KEY: ${SIMULATOR_API_KEY:?}
+      WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?}
+      OTLP_TRACES_URL: ""
+
+  api:
+    image: ${TRUERAIL_IMAGE:?}
+    mem_limit: 256m
+    environment: *secrets
+    ports: !reset []
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  worker:
+    image: ${TRUERAIL_IMAGE:?}
+    mem_limit: 256m
+    environment: *secrets
+    extra_hosts: !reset []
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      topics: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  prometheus:
+    restart: unless-stopped
+    mem_limit: 256m
+
+  grafana:
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
+
+  jaeger:
+    profiles: [development]
+
+volumes:
+  caddy:

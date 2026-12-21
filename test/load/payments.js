@@ -7,7 +7,8 @@ const base = __ENV.BASE_URL || 'http://localhost:8080';
 const admin = 'tr_00000000000000000000000000000001_demo-admin';
 const rate = Number(__ENV.RATE || 300);
 // The limit is 100 requests per second for each API key.
-const merchants = Math.ceil(rate / 50);
+const keyCount = Math.ceil(rate / 50);
+const merchants = Number(__ENV.MERCHANTS || keyCount);
 
 export const options = {
   scenarios: {
@@ -41,14 +42,18 @@ function call(method, path, key, body, kind) {
 }
 
 export function setup() {
-  const keys = [];
+  const ids = [];
   for (let i = 0; i < merchants; i++) {
-    const merchant = call('POST', '/v1/admin/merchants', admin, {
+    const id = call('POST', '/v1/admin/merchants', admin, {
       name: `Load ${i}`,
       currencies: [{ currency: 'EUR', fee_bps: 270, fee_fixed: 30, negative_balance_limit: 100000 }],
     }, 'setup').json('id');
-    call('PUT', `/v1/admin/merchants/${merchant}/routing-rules`, admin, { rules: [{ providers: ['alpha', 'bravo'] }] }, 'setup');
-    keys.push(call('POST', `/v1/admin/merchants/${merchant}/api-keys`, admin, { label: 'load' }, 'setup').json('secret'));
+    call('PUT', `/v1/admin/merchants/${id}/routing-rules`, admin, { rules: [{ providers: ['alpha', 'bravo'] }] }, 'setup');
+    ids.push(id);
+  }
+  const keys = [];
+  for (let i = 0; i < keyCount; i++) {
+    keys.push(call('POST', `/v1/admin/merchants/${ids[i % merchants]}/api-keys`, admin, { label: 'load' }, 'setup').json('secret'));
   }
   return keys;
 }

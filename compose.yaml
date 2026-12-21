@@ -1,7 +1,7 @@
 name: truerail
 
 x-core: &core
-  DATABASE_URL: postgres://truerail_app:app@postgres:5432/truerail
+  DATABASE_URL: postgres://truerail_app:app@postgres:5432/truerail?pool_max_conns=30
   REDIS_ADDRESS: redis:6379
   ALPHA_URL: http://pspsim:9090
   ALPHA_API_KEY: simulator
@@ -150,11 +150,14 @@ services:
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
+    command: [--config, /etc/jaeger/config.yaml]
+    volumes: ["./deploy/jaeger.yaml:/etc/jaeger/config.yaml:ro"]
     ports: ["127.0.0.1:16686:16686"]
 
   grafana:
     image: grafana/grafana:13.4.0
     environment:
+      GOMEMLIMIT: 400MiB
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/truerail.json

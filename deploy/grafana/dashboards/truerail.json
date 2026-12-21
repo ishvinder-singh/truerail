@@ -166,8 +166,8 @@
     },
     {
       "type": "stat",
-      "title": "Unresolved operations",
-      "description": "Provider calls without a known result.",
+      "title": "Unresolved calls",
+      "description": "Provider calls without a known result, including those in progress.",
       "targets": [
         {
           "refId": "A",
@@ -420,6 +420,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -550,6 +551,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -698,6 +700,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -712,13 +715,13 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 10,
+            "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false,
             "axisSoftMin": 0,
             "axisBorderShow": false,
             "stacking": {
-              "mode": "normal",
+              "mode": "none",
               "group": "A"
             }
           },
@@ -876,6 +879,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -890,13 +894,13 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 10,
+            "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false,
             "axisSoftMin": 0,
             "axisBorderShow": false,
             "stacking": {
-              "mode": "normal",
+              "mode": "none",
               "group": "A"
             }
           },
@@ -1027,6 +1031,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -1151,6 +1156,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -1296,6 +1302,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -1407,6 +1414,15 @@
             "type": "prometheus",
             "uid": "prometheus"
           }
+        },
+        {
+          "refId": "C",
+          "expr": "max(truerail_db_pool_connections_max)",
+          "legendFormat": "limit of each pool",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
       ],
       "options": {
@@ -1417,6 +1433,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",
@@ -1473,6 +1490,21 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limit of each pool"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
                 }
               }
             ]
@@ -1579,6 +1611,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
+          "width": 290,
           "showLegend": true,
           "calcs": [
             "lastNotNull",

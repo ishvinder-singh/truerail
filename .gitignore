@@ -4,3 +4,4 @@
 .DS_Store
 chaos.log
 coverage.out
+/backups/

@@ -1,4 +1,11 @@
 .git
 .github
+.env
+backups
 bin
-coverage
+chaos.log
+coverage.out
+deploy
+docs
+postman
+test
