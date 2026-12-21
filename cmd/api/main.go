@@ -11,6 +11,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/config"
 	"github.com/ishvinder-singh/truerail/internal/httpapi"
 	"github.com/ishvinder-singh/truerail/internal/merchant"
+	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
 )
 
@@ -21,6 +22,10 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	address := env.String("LISTEN_ADDRESS", ":8080")
 	rate := env.Int("RATE_LIMIT_PER_SECOND", 100)
 	burst := env.Int("RATE_LIMIT_BURST", 200)
+	secrets := map[string]string{
+		provider.AlphaName: env.Required("ALPHA_WEBHOOK_SECRET"),
+		provider.BravoName: env.Required("BRAVO_WEBHOOK_SECRET"),
+	}
 	if err := env.Err(); err != nil {
 		return err
 	}
@@ -35,7 +40,8 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	}()
 	api := &httpapi.Server{
 		Pool: core.Pool, Payments: core.Payments, Merchants: merchant.NewService(core.Pool), Router: core.Router,
-		Limiter: ratelimit.NewLimiter(core.Redis, float64(rate), burst), Log: log,
+		Limiter: ratelimit.NewLimiter(core.Redis, float64(rate), burst), Webhooks: core.Webhooks,
+		ProviderSecrets: secrets, Log: log,
 	}
 	return app.Serve(ctx, &http.Server{
 		Addr:              address,

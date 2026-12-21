@@ -26,7 +26,8 @@ WHERE k.id = @id AND k.revoked_at IS NULL;
 UPDATE api_keys SET revoked_at = now() WHERE id = @id AND revoked_at IS NULL;
 
 -- name: LockMerchant :one
-SELECT id FROM merchants WHERE id = @id FOR UPDATE;
+-- FOR UPDATE would also block new payments, which reference this row.
+SELECT id FROM merchants WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: ListRoutingRules :many
 SELECT * FROM routing_rules WHERE merchant_id = @merchant_id ORDER BY priority;

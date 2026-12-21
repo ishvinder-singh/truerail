@@ -274,11 +274,27 @@ func (q *Queries) ListOperations(ctx context.Context, paymentID uuid.UUID) ([]Pr
 	return items, nil
 }
 
+const runOperationNow = `-- name: RunOperationNow :exec
+UPDATE provider_operations
+SET next_run_at = now()
+WHERE id = $1 AND provider = $2 AND state IN ('unknown', 'failed', 'declined')
+`
+
+type RunOperationNowParams struct {
+	ID       uuid.UUID
+	Provider string
+}
+
+func (q *Queries) RunOperationNow(ctx context.Context, arg RunOperationNowParams) error {
+	_, err := q.db.Exec(ctx, runOperationNow, arg.ID, arg.Provider)
+	return err
+}
+
 const scheduleFollowUp = `-- name: ScheduleFollowUp :exec
 UPDATE provider_operations
-SET follow_ups_left = follow_ups_left - 1,
+SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => $1::float8)
-WHERE id = $2 AND state = 'failed' AND follow_ups_left > 0
+WHERE id = $2 AND state NOT IN ('pending', 'unknown')
 `
 
 type ScheduleFollowUpParams struct {

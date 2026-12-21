@@ -13,7 +13,7 @@ type Alpha struct{ client client }
 
 func NewAlpha(config Config) *Alpha { return &Alpha{client: newClient(config)} }
 
-func (*Alpha) Name() string { return "alpha" }
+func (*Alpha) Name() string { return AlphaName }
 
 func (*Alpha) Capabilities() Capabilities {
 	return Capabilities{Deduplicates: true, CancelsReferences: true}

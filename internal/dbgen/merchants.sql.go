@@ -249,9 +249,10 @@ func (q *Queries) ListRoutingRules(ctx context.Context, merchantID uuid.UUID) ([
 }
 
 const lockMerchant = `-- name: LockMerchant :one
-SELECT id FROM merchants WHERE id = $1 FOR UPDATE
+SELECT id FROM merchants WHERE id = $1 FOR NO KEY UPDATE
 `
 
+// FOR UPDATE would also block new payments, which reference this row.
 func (q *Queries) LockMerchant(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, lockMerchant, id)
 	var id_2 uuid.UUID

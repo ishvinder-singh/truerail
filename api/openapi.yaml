@@ -17,7 +17,30 @@ tags:
   - name: Payments
   - name: Refunds
   - name: Money
+  - name: Webhooks
+  - name: Providers
   - name: Admin
+webhooks:
+  paymentEvent:
+    post:
+      tags: [Webhooks]
+      operationId: receivePaymentEvent
+      summary: What Truerail sends to a webhook endpoint
+      description: |
+        Signed as the [Standard Webhooks](https://www.standardwebhooks.com) specification describes,
+        in the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers.
+
+        An event may arrive more than once, or after a later one. Use `webhook-id` to skip repeats
+        and `payment.version` to ignore older states.
+
+        Any 2xx answer within 5 seconds counts as delivered. Otherwise Truerail tries 8 times in about 12 hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PaymentEvent"}
+      responses:
+        "204": {description: Received}
 paths:
   /v1/payments:
     post:
@@ -194,6 +217,154 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/LedgerEntryList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/reports/daily:
+    get:
+      tags: [Money]
+      operationId: getDailyReport
+      summary: Show totals per UTC day and currency
+      description: Built from events, so it is a few seconds behind. Days without activity are left out.
+      parameters:
+        - name: from
+          in: query
+          description: Defaults to 30 days before `to`
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          description: Defaults to today. The range may have 366 days at most.
+          schema: {type: string, format: date}
+      responses:
+        "200":
+          description: Totals
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DailyReport"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/webhook-endpoints:
+    post:
+      tags: [Webhooks]
+      operationId: createWebhookEndpoint
+      summary: Register a URL that receives events
+      description: The URL must use https and lead to a public address. A merchant may have 10 endpoints.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateWebhookEndpoint"}
+      responses:
+        "201":
+          description: The endpoint. `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookEndpointWithSecret"}
+        default: {$ref: "#/components/responses/Problem"}
+    get:
+      tags: [Webhooks]
+      operationId: listWebhookEndpoints
+      summary: List webhook endpoints
+      responses:
+        "200":
+          description: Every endpoint
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookEndpointList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/webhook-endpoints/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    patch:
+      tags: [Webhooks]
+      operationId: updateWebhookEndpoint
+      summary: Change or pause an endpoint
+      description: A disabled endpoint gets no new events. Events that were already waiting for it are sent once it is enabled again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UpdateWebhookEndpoint"}
+      responses:
+        "200":
+          description: The endpoint
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookEndpoint"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [Webhooks]
+      operationId: deleteWebhookEndpoint
+      summary: Delete an endpoint and cancel its waiting deliveries
+      responses:
+        "204": {description: Deleted}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/webhook-endpoints/{id}/rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Webhooks]
+      operationId: rotateWebhookSecret
+      summary: Replace the signing secret
+      description: For 24 hours, events carry a signature for the new secret and one for the old.
+      responses:
+        "200":
+          description: The endpoint. `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookEndpointWithSecret"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/webhook-deliveries:
+    get:
+      tags: [Webhooks]
+      operationId: listWebhookDeliveries
+      summary: List deliveries, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+      responses:
+        "200":
+          description: One page of deliveries
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookDeliveryList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/webhook-deliveries/{id}/replay:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Webhooks]
+      operationId: replayWebhookDelivery
+      summary: Send a delivery again
+      responses:
+        "202":
+          description: The delivery, waiting to be sent
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WebhookDelivery"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/provider-webhooks/{provider}:
+    post:
+      tags: [Providers]
+      operationId: receiveProviderWebhook
+      summary: Receive a notification from a payment provider
+      description: |
+        The signature is `t=<unix time>,v1=<hex HMAC-SHA256 of "time.body">` and is valid for 5 minutes.
+        Truerail looks up the operation at the provider and ignores what the notification claims.
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Provider-Signature
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProviderNotification"}
+      responses:
+        "204": {description: Stored}
         default: {$ref: "#/components/responses/Problem"}
   /v1/admin/merchants:
     post:
@@ -492,6 +663,104 @@ components:
               kind: {type: string}
               created_at: {type: string, format: date-time}
         has_more: {type: boolean}
+    DailyReport:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [day, currency, captured_count, captured_amount, fee_amount, refunded_count, refunded_amount, failed_count]
+            properties:
+              day: {type: string, format: date}
+              currency: {$ref: "#/components/schemas/Currency"}
+              captured_count: {type: integer, format: int64}
+              captured_amount: {type: integer, format: int64}
+              fee_amount: {type: integer, format: int64}
+              refunded_count: {type: integer, format: int64}
+              refunded_amount: {type: integer, format: int64}
+              failed_count: {type: integer, format: int64}
+    PaymentEvent:
+      type: object
+      additionalProperties: false
+      required: [id, type, created_at, payment]
+      properties:
+        id: {type: string, format: uuid}
+        type:
+          type: string
+          enum: [payment.authorized, payment.captured, payment.cancelled, payment.failed, refund.succeeded, refund.failed]
+        created_at: {type: string, format: date-time}
+        payment: {$ref: "#/components/schemas/Payment"}
+        refund: {$ref: "#/components/schemas/Refund"}
+    CreateWebhookEndpoint:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: {type: string, minLength: 1, maxLength: 2000, examples: ["https://shop.example/webhooks"]}
+    UpdateWebhookEndpoint:
+      type: object
+      additionalProperties: false
+      properties:
+        url: {type: string, minLength: 1, maxLength: 2000}
+        enabled: {type: boolean}
+    WebhookEndpoint:
+      type: object
+      additionalProperties: false
+      required: [id, url, enabled, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+    WebhookEndpointWithSecret:
+      type: object
+      additionalProperties: false
+      required: [id, url, enabled, created_at, secret]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+        secret: {type: string, examples: [whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw]}
+    WebhookEndpointList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/WebhookEndpoint"}}
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required: [id, endpoint_id, event_id, event_type, status, attempts, next_attempt_at, last_status_code, last_error, created_at, delivered_at]
+      properties:
+        id: {type: string, format: uuid}
+        endpoint_id: {type: string, format: uuid}
+        event_id: {type: string, format: uuid}
+        event_type: {type: string}
+        status: {type: string, enum: [pending, delivered, exhausted, cancelled]}
+        attempts: {type: integer, format: int32}
+        next_attempt_at: {type: [string, "null"], format: date-time}
+        last_status_code: {type: [integer, "null"], format: int32}
+        last_error: {type: [string, "null"]}
+        created_at: {type: string, format: date-time}
+        delivered_at: {type: [string, "null"], format: date-time}
+    WebhookDeliveryList:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/WebhookDelivery"}}
+        has_more: {type: boolean}
+    ProviderNotification:
+      type: object
+      required: [event_id, reference]
+      properties:
+        event_id: {type: string}
+        reference: {type: string, format: uuid, description: The operation's ID at Truerail}
     MerchantCurrency:
       type: object
       additionalProperties: false

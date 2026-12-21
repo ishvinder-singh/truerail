@@ -7,9 +7,92 @@ package dbgen
 
 import (
 	"context"
+	"time"
 
 	"uuid"
 )
+
+const addDailyStats = `-- name: AddDailyStats :exec
+INSERT INTO daily_stats AS s (merchant_id, day, currency, captured_count, captured_amount, fee_amount,
+                              refunded_count, refunded_amount, failed_count)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9)
+ON CONFLICT (merchant_id, day, currency) DO UPDATE
+SET captured_count  = s.captured_count + excluded.captured_count,
+    captured_amount = s.captured_amount + excluded.captured_amount,
+    fee_amount      = s.fee_amount + excluded.fee_amount,
+    refunded_count  = s.refunded_count + excluded.refunded_count,
+    refunded_amount = s.refunded_amount + excluded.refunded_amount,
+    failed_count    = s.failed_count + excluded.failed_count
+`
+
+type AddDailyStatsParams struct {
+	MerchantID     uuid.UUID
+	Day            time.Time
+	Currency       string
+	CapturedCount  int64
+	CapturedAmount int64
+	FeeAmount      int64
+	RefundedCount  int64
+	RefundedAmount int64
+	FailedCount    int64
+}
+
+func (q *Queries) AddDailyStats(ctx context.Context, arg AddDailyStatsParams) error {
+	_, err := q.db.Exec(ctx, addDailyStats,
+		arg.MerchantID,
+		arg.Day,
+		arg.Currency,
+		arg.CapturedCount,
+		arg.CapturedAmount,
+		arg.FeeAmount,
+		arg.RefundedCount,
+		arg.RefundedAmount,
+		arg.FailedCount,
+	)
+	return err
+}
+
+const deleteConsumedEvents = `-- name: DeleteConsumedEvents :execrows
+DELETE FROM consumed_events WHERE consumed_at < now() - make_interval(secs => $1)
+`
+
+func (q *Queries) DeleteConsumedEvents(ctx context.Context, retentionSeconds float64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteConsumedEvents, retentionSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deletePublishedEvents = `-- name: DeletePublishedEvents :execrows
+DELETE FROM outbox_events WHERE published_at < now() - make_interval(secs => $1)
+`
+
+func (q *Queries) DeletePublishedEvents(ctx context.Context, retentionSeconds float64) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePublishedEvents, retentionSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertConsumedEvent = `-- name: InsertConsumedEvent :execrows
+INSERT INTO consumed_events (consumer, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type InsertConsumedEventParams struct {
+	Consumer string
+	EventID  uuid.UUID
+}
+
+func (q *Queries) InsertConsumedEvent(ctx context.Context, arg InsertConsumedEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertConsumedEvent, arg.Consumer, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
 INSERT INTO outbox_events (id, merchant_id, payment_id, type, payload, traceparent)
@@ -34,5 +117,100 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.Payload,
 		arg.Traceparent,
 	)
+	return err
+}
+
+const listDailyStats = `-- name: ListDailyStats :many
+SELECT merchant_id, day, currency, captured_count, captured_amount, fee_amount, refunded_count, refunded_amount, failed_count FROM daily_stats
+WHERE merchant_id = $1 AND day BETWEEN $2 AND $3
+ORDER BY day, currency
+`
+
+type ListDailyStatsParams struct {
+	MerchantID uuid.UUID
+	FromDay    time.Time
+	ToDay      time.Time
+}
+
+func (q *Queries) ListDailyStats(ctx context.Context, arg ListDailyStatsParams) ([]DailyStat, error) {
+	rows, err := q.db.Query(ctx, listDailyStats, arg.MerchantID, arg.FromDay, arg.ToDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DailyStat{}
+	for rows.Next() {
+		var i DailyStat
+		if err := rows.Scan(
+			&i.MerchantID,
+			&i.Day,
+			&i.Currency,
+			&i.CapturedCount,
+			&i.CapturedAmount,
+			&i.FeeAmount,
+			&i.RefundedCount,
+			&i.RefundedAmount,
+			&i.FailedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnpublishedEvents = `-- name: ListUnpublishedEvents :many
+SELECT id, merchant_id, payment_id, type, payload, traceparent
+FROM outbox_events
+WHERE published_at IS NULL
+ORDER BY sequence
+LIMIT $1
+`
+
+type ListUnpublishedEventsRow struct {
+	ID          uuid.UUID
+	MerchantID  uuid.UUID
+	PaymentID   uuid.UUID
+	Type        string
+	Payload     []byte
+	Traceparent string
+}
+
+func (q *Queries) ListUnpublishedEvents(ctx context.Context, batchSize int32) ([]ListUnpublishedEventsRow, error) {
+	rows, err := q.db.Query(ctx, listUnpublishedEvents, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnpublishedEventsRow{}
+	for rows.Next() {
+		var i ListUnpublishedEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MerchantID,
+			&i.PaymentID,
+			&i.Type,
+			&i.Payload,
+			&i.Traceparent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markEventsPublished = `-- name: MarkEventsPublished :exec
+UPDATE outbox_events SET published_at = now() WHERE id = ANY ($1::uuid[])
+`
+
+func (q *Queries) MarkEventsPublished(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markEventsPublished, ids)
 	return err
 }

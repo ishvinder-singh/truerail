@@ -23,6 +23,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		APIKey:    env.Required("API_KEY"),
 		HangFor:   env.Duration("HANG_FOR", 20*time.Second),
 		LateDelay: env.Duration("LATE_DELAY", 90*time.Second),
+
+		WebhookURL:    env.String("WEBHOOK_URL", ""),
+		WebhookSecret: env.String("WEBHOOK_SECRET", ""),
 	}
 	if err := env.Err(); err != nil {
 		return err

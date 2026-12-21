@@ -21,6 +21,24 @@ type ApiKey struct {
 	RevokedAt  *time.Time
 }
 
+type ConsumedEvent struct {
+	Consumer   string
+	EventID    uuid.UUID
+	ConsumedAt time.Time
+}
+
+type DailyStat struct {
+	MerchantID     uuid.UUID
+	Day            time.Time
+	Currency       string
+	CapturedCount  int64
+	CapturedAmount int64
+	FeeAmount      int64
+	RefundedCount  int64
+	RefundedAmount int64
+	FailedCount    int64
+}
+
 type IdempotencyKey struct {
 	MerchantID     uuid.UUID
 	Key            string
@@ -150,6 +168,14 @@ type ProviderOperation struct {
 	UpdatedAt             time.Time
 }
 
+type ProviderWebhookEvent struct {
+	Provider   string
+	EventID    string
+	Reference  uuid.UUID
+	Matched    bool
+	ReceivedAt time.Time
+}
+
 type Refund struct {
 	ID          uuid.UUID
 	PaymentID   uuid.UUID
@@ -171,4 +197,32 @@ type RoutingRule struct {
 	MaxAmount  *int64
 	Providers  []string
 	CreatedAt  time.Time
+}
+
+type WebhookDelivery struct {
+	ID             uuid.UUID
+	EndpointID     uuid.UUID
+	MerchantID     uuid.UUID
+	EventID        uuid.UUID
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  *time.Time
+	LastStatusCode *int32
+	LastError      *string
+	CreatedAt      time.Time
+	DeliveredAt    *time.Time
+}
+
+type WebhookEndpoint struct {
+	ID                      uuid.UUID
+	MerchantID              uuid.UUID
+	Url                     string
+	Enabled                 bool
+	Secret                  []byte
+	PreviousSecret          []byte
+	PreviousSecretExpiresAt *time.Time
+	CreatedAt               time.Time
+	DeletedAt               *time.Time
 }

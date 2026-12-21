@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"uuid"
 
 	"github.com/ishvinder-singh/truerail/internal/app"
 	"github.com/ishvinder-singh/truerail/internal/config"
+	"github.com/ishvinder-singh/truerail/internal/events"
 	"github.com/ishvinder-singh/truerail/internal/merchant"
 	"github.com/ishvinder-singh/truerail/internal/money"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
@@ -18,9 +20,11 @@ import (
 
 const usage = `usage: truerailctl <command>
 
-  migrate     apply migrations and set the service role's password
-  admin-key   create an admin API key and print it
-  seed        create demo merchants with fixed keys, for development only`
+  migrate               apply migrations and set the service role's password
+  topics                create the Kafka topics
+  replay-dead-letters   send failed events back to every consumer
+  admin-key             create an admin API key and print it
+  seed                  create demo merchants with fixed keys, for development only`
 
 func main() { app.Main(run) }
 
@@ -29,6 +33,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return errors.New(usage)
 	}
 	var env config.Reader
+	switch os.Args[1] {
+	case "topics", "replay-dead-letters":
+		brokers := env.Required("KAFKA_BROKERS")
+		if err := env.Err(); err != nil {
+			return err
+		}
+		return runKafka(ctx, events.NewBus(strings.Split(brokers, ","), events.Topic), log)
+	}
 	databaseURL := env.Required("DATABASE_URL")
 	switch os.Args[1] {
 	case "migrate":
@@ -62,6 +74,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	return seed(ctx, merchants, log)
+}
+
+func runKafka(ctx context.Context, bus *events.Bus, log *slog.Logger) error {
+	if os.Args[1] == "topics" {
+		return bus.CreateTopics(ctx)
+	}
+	n, err := bus.ReplayDeadLetters(ctx)
+	log.InfoContext(ctx, "replayed dead letters", "count", n)
+	return err
 }
 
 // These keys are public. Never seed a database that others can reach.

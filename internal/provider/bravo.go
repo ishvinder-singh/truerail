@@ -19,7 +19,7 @@ func NewBravo(config Config, acceptanceWindow time.Duration) *Bravo {
 	return &Bravo{client: newClient(config), window: acceptanceWindow}
 }
 
-func (*Bravo) Name() string { return "bravo" }
+func (*Bravo) Name() string { return BravoName }
 
 func (b *Bravo) Capabilities() Capabilities { return Capabilities{AcceptanceWindow: b.window} }
 

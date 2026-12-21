@@ -21,6 +21,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/postgres"
 	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/routing"
+	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 const (
@@ -64,11 +65,20 @@ type Core struct {
 	Redis    *redis.Client
 	Router   *routing.Router
 	Payments *payment.Service
+	Webhooks *webhook.Service
 }
 
 func (c *Core) Close() error {
 	c.Pool.Close()
 	return c.Redis.Close()
+}
+
+// NewRedis returns a client that fails fast, since every use of Redis has a fallback.
+func NewRedis(address string) *redis.Client {
+	return redis.NewClient(&redis.Options{
+		Addr: address, DialTimeout: redisTimeout, ReadTimeout: redisTimeout, WriteTimeout: redisTimeout,
+		MaxRetries: -1, DialerRetries: 1,
+	})
 }
 
 func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
@@ -84,20 +94,25 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	settings.PaymentTTL = env.Duration("PAYMENT_TTL", settings.PaymentTTL)
 	settings.AuthorizationTTL = env.Duration("AUTHORIZATION_TTL", settings.AuthorizationTTL)
 	window := env.Duration("BRAVO_ACCEPTANCE_WINDOW", time.Minute)
+	encryptionKey := env.Required("WEBHOOK_ENCRYPTION_KEY")
+	webhooks := webhook.DefaultConfig()
+	webhooks.AllowPrivate = env.Bool("WEBHOOK_ALLOW_PRIVATE")
 	if settings.StaleAfter <= settings.SendTimeout {
 		return nil, errors.New("STALE_AFTER must be longer than PROVIDER_TIMEOUT")
 	}
 	if err := env.Err(); err != nil {
 		return nil, err
 	}
+	cipher, err := webhook.NewCipher(encryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("WEBHOOK_ENCRYPTION_KEY: %w", err)
+	}
 
 	pool, err := postgres.Open(ctx, databaseURL)
 	if err != nil {
 		return nil, err
 	}
-	client := redis.NewClient(&redis.Options{
-		Addr: redisAddress, DialTimeout: redisTimeout, ReadTimeout: redisTimeout, WriteTimeout: redisTimeout,
-	})
+	client := NewRedis(redisAddress)
 	alpha.Timeout, bravo.Timeout = settings.SendTimeout, settings.SendTimeout
 	providers := []provider.Provider{provider.NewAlpha(alpha), provider.NewBravo(bravo, window)}
 	names := make([]string, 0, len(providers))
@@ -109,5 +124,6 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	return &Core{
 		Pool: pool, Redis: client, Router: router,
 		Payments: payment.NewService(pool, providers, router, tracker, settings, log),
+		Webhooks: webhook.NewService(pool, cipher, webhooks, log),
 	}, nil
 }

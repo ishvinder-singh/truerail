@@ -16,6 +16,11 @@ var ErrNotFound = errors.New("operation not found at provider")
 
 var ErrCancelUnsupported = errors.New("provider cannot cancel a reference")
 
+const (
+	AlphaName = "alpha"
+	BravoName = "bravo"
+)
+
 type Kind string
 
 const (

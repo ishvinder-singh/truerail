@@ -151,6 +151,16 @@ func (s *Service) record(ctx context.Context, q *dbgen.Queries, op dbgen.Provide
 			op.StartedAt = new(time.Now())
 		}
 		runIn = new(s.backoff(op.Attempts))
+		if !o.recovering {
+			// The provider's webhook often arrives while its response is lost.
+			notified, err := q.HasProviderWebhook(ctx, dbgen.HasProviderWebhookParams{Reference: op.ID, Provider: op.Provider})
+			if err != nil {
+				return fmt.Errorf("check provider webhooks: %w", err)
+			}
+			if notified {
+				runIn = new(time.Duration(0))
+			}
+		}
 	case op.State == stateFailed && o.followUp && len(s.config.FollowUps) > 0:
 		op.FollowUpsLeft = int32(len(s.config.FollowUps)) //nolint:gosec // A handful of configured delays.
 		runIn = &s.config.FollowUps[0]
@@ -200,11 +210,8 @@ func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsR
 		// Finish a call that was started, even during shutdown.
 		return s.drive(context.WithoutCancel(ctx), op, time.Now())
 	}
-	if op.State == stateFailed {
-		return s.followUp(ctx, op)
-	}
 	if !isUnresolved(op.State) {
-		return dbgen.New(s.pool).ClearNextRun(ctx, op.ID)
+		return s.followUp(ctx, op)
 	}
 	result, options, err := s.resolve(ctx, call)
 	if err != nil {
@@ -278,9 +285,43 @@ func (s *Service) proveAbsent(ctx context.Context, p provider.Provider, call dbg
 		applyOptions{followUp: true}
 }
 
-// followUp looks for a late approval of an authorization that was declared absent.
+// Notify stores a provider webhook and schedules an immediate lookup. The lookup
+// decides the result, so a repeated or reordered webhook does no harm.
+func (s *Service) Notify(ctx context.Context, providerName string, n provider.Notification) error {
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		// With the payment locked, this either sees the operation as unknown or is
+		// seen by the transaction that records it as unknown.
+		op, err := q.GetOperation(ctx, n.Reference)
+		if err == nil {
+			_, err = q.LockPayment(ctx, op.PaymentID)
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock payment: %w", err)
+		}
+		inserted, err := q.InsertProviderWebhookEvent(ctx, dbgen.InsertProviderWebhookEventParams{
+			Provider: providerName, EventID: n.EventID, Reference: n.Reference,
+		})
+		if err != nil {
+			return fmt.Errorf("store provider webhook: %w", err)
+		}
+		if inserted == 0 {
+			return nil
+		}
+		if err := q.RunOperationNow(ctx, dbgen.RunOperationNowParams{ID: n.Reference, Provider: providerName}); err != nil {
+			return fmt.Errorf("schedule lookup: %w", err)
+		}
+		return nil
+	})
+}
+
+// followUp looks for a late approval of an operation that was recorded as not processed.
 func (s *Service) followUp(ctx context.Context, op dbgen.ProviderOperation) error {
-	result, err := s.providers[op.Provider].Lookup(ctx, op.ID)
+	p, ok := s.providers[op.Provider]
+	if !ok {
+		return fmt.Errorf("provider %q is not configured", op.Provider)
+	}
+	result, err := p.Lookup(ctx, op.ID)
 	if err == nil {
 		_, err = s.apply(context.WithoutCancel(ctx), op.ID, result, applyOptions{})
 		return err

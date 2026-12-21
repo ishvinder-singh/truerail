@@ -21,13 +21,18 @@ type Config struct {
 	HangFor time.Duration
 	// LateDelay is when a late operation takes effect.
 	LateDelay time.Duration
+	// WebhookURL receives a notification for each operation, at a path that ends with
+	// the provider's name. Without it, no notifications are sent.
+	WebhookURL    string
+	WebhookSecret string
 }
 
 type Server struct {
 	config Config
 	engine *engine
 	log    *slog.Logger
-	late   sync.WaitGroup
+	// background counts late operations and notifications.
+	background sync.WaitGroup
 
 	mu        sync.Mutex
 	faultRate float64
@@ -41,8 +46,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, log *slog.Logge
 	return &Server{config: config, engine: engine, log: log}, nil
 }
 
-// Wait blocks until every late operation has been applied.
-func (s *Server) Wait() { s.late.Wait() }
+// Wait blocks until every late operation and notification is done.
+func (s *Server) Wait() { s.background.Wait() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -135,9 +140,13 @@ func (s *Server) handle(w http.ResponseWriter, httpRequest *http.Request, r requ
 		s.write(w, http.StatusUnprocessableEntity, map[string]string{"error": "rejected"})
 		return
 	case faultLate:
-		s.late.Go(func() {
+		s.background.Go(func() {
 			time.Sleep(s.config.LateDelay)
-			if _, err := s.engine.execute(ctx, r, ""); err != nil && !errors.Is(err, errRejected) {
+			_, err := s.engine.execute(ctx, r, "")
+			switch {
+			case err == nil:
+				s.notify(ctx, r)
+			case !errors.Is(err, errRejected):
 				s.log.Error("late operation failed", "reference", r.Reference, "error", err)
 			}
 		})
@@ -157,6 +166,7 @@ func (s *Server) handle(w http.ResponseWriter, httpRequest *http.Request, r requ
 		s.fail(w, err)
 		return
 	}
+	s.background.Go(func() { s.notify(ctx, r) })
 	switch f {
 	case faultTimeoutDone:
 		s.hang(httpRequest)

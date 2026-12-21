@@ -15,7 +15,9 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/ledger"
 	"github.com/ishvinder-singh/truerail/internal/merchant"
 	"github.com/ishvinder-singh/truerail/internal/payment"
+	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/routing"
+	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, body any) {
@@ -68,6 +70,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		{payment.ErrNotFound, http.StatusNotFound, "not_found"},
 		{merchant.ErrNotFound, http.StatusNotFound, "not_found"},
 		{routing.ErrMerchantNotFound, http.StatusNotFound, "not_found"},
+		{webhook.ErrNotFound, http.StatusNotFound, "not_found"},
+		{webhook.ErrInvalidURL, http.StatusBadRequest, "invalid_request"},
+		{webhook.ErrTooManyEndpoints, http.StatusConflict, "too_many_webhook_endpoints"},
+		{provider.ErrInvalidWebhook, http.StatusUnauthorized, "invalid_signature"},
 		{payment.ErrInvalidState, http.StatusConflict, "invalid_state"},
 		{payment.ErrAmountTooLarge, http.StatusUnprocessableEntity, "amount_too_large"},
 		{payment.ErrCurrencyUnsupported, http.StatusUnprocessableEntity, "currency_not_supported"},

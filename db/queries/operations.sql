@@ -55,9 +55,14 @@ WHERE o.id = @id;
 
 -- name: ScheduleFollowUp :exec
 UPDATE provider_operations
-SET follow_ups_left = follow_ups_left - 1,
+SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8)
-WHERE id = @id AND state = 'failed' AND follow_ups_left > 0;
+WHERE id = @id AND state NOT IN ('pending', 'unknown');
+
+-- name: RunOperationNow :exec
+UPDATE provider_operations
+SET next_run_at = now()
+WHERE id = @id AND provider = @provider AND state IN ('unknown', 'failed', 'declined');
 
 -- name: ClearNextRun :exec
 UPDATE provider_operations

@@ -19,12 +19,15 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
 	"github.com/ishvinder-singh/truerail/internal/routing"
+	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 const (
 	maxBodyBytes = 64 << 10
-	adminPrefix  = "/v1/admin/"
 	readyTimeout = 2 * time.Second
+
+	adminPrefix           = "/v1/admin/"
+	providerWebhookPrefix = "/v1/provider-webhooks/"
 )
 
 type Server struct {
@@ -33,7 +36,10 @@ type Server struct {
 	Merchants *merchant.Service
 	Router    *routing.Router
 	Limiter   *ratelimit.Limiter
-	Log       *slog.Logger
+	Webhooks  *webhook.Service
+	// ProviderSecrets sign inbound webhooks, by provider name.
+	ProviderSecrets map[string]string
+	Log             *slog.Logger
 }
 
 var _ api.ServerInterface = (*Server)(nil)
@@ -44,6 +50,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.authenticate(s.limit(problemsForUnmatched(s, v1))))
+	// Providers prove themselves with a signature instead of an API key.
+	mux.Handle(providerWebhookPrefix, problemsForUnmatched(s, v1))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {

@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json/v2"
 	"io"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	openapi "github.com/ishvinder-singh/truerail/api"
+	"github.com/ishvinder-singh/truerail/internal/app"
 	"github.com/ishvinder-singh/truerail/internal/health"
 	"github.com/ishvinder-singh/truerail/internal/httpapi"
 	"github.com/ishvinder-singh/truerail/internal/merchant"
@@ -30,6 +32,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/testkit"
+	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 type apiFixture struct {
@@ -38,6 +41,8 @@ type apiFixture struct {
 	contract  routers.Router
 	admin     string
 	merchants *merchant.Service
+	payments  *payment.Service
+	webhooks  *webhook.Service
 }
 
 type fixtureOptions struct {
@@ -55,8 +60,10 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 	if o.burst == 0 {
 		o.burst = 10_000
 	}
+	httpServer := httptest.NewUnstartedServer(nil)
 	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{
 		APIKey: "secret", HangFor: 2 * time.Second, LateDelay: time.Second,
+		WebhookURL: "http://" + httpServer.Listener.Addr().String() + "/v1/provider-webhooks", WebhookSecret: "hook-secret",
 	}, log)
 	if err != nil {
 		t.Fatal(err)
@@ -66,18 +73,28 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 
 	settings := payment.DefaultConfig()
 	settings.SendTimeout = 250 * time.Millisecond
+	// Only a webhook can resolve an unknown outcome before a test ends.
+	settings.RetryBase, settings.RetryMax = time.Hour, time.Hour
 	config := provider.Config{BaseURL: simServer.URL, APIKey: "secret", Timeout: settings.SendTimeout}
 	providers := []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, time.Second)}
 	names := []string{"alpha", "bravo"}
 	router := routing.NewRouter(db.App, names)
 	merchants := merchant.NewService(db.App)
+	cipher, err := webhook.NewCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := &httpapi.Server{
 		Pool: db.App, Merchants: merchants, Router: router, Log: log,
-		Payments: payment.NewService(db.App, providers, router, health.NewTracker(o.redis, names, health.DefaultConfig(), log), settings, log),
-		Limiter:  ratelimit.NewLimiter(o.redis, 1, o.burst),
+		Payments:        payment.NewService(db.App, providers, router, health.NewTracker(o.redis, names, health.DefaultConfig(), log), settings, log),
+		Limiter:         ratelimit.NewLimiter(o.redis, 1, o.burst),
+		Webhooks:        webhook.NewService(db.App, cipher, webhook.DefaultConfig(), log),
+		ProviderSecrets: map[string]string{"alpha": "hook-secret", "bravo": "hook-secret"},
 	}
-	httpServer := httptest.NewServer(server.Handler())
+	httpServer.Config.Handler = server.Handler()
+	httpServer.Start()
 	t.Cleanup(httpServer.Close)
+	t.Cleanup(sim.Wait)
 
 	document, err := openapi3.NewLoader().LoadFromData(openapi.Document)
 	if err != nil {
@@ -94,7 +111,10 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &apiFixture{db: db, url: httpServer.URL, contract: contract, admin: admin.Secret, merchants: merchants}
+	return &apiFixture{
+		db: db, url: httpServer.URL, contract: contract, admin: admin.Secret, merchants: merchants,
+		payments: server.Payments, webhooks: server.Webhooks,
+	}
 }
 
 func (f *apiFixture) newMerchant(t *testing.T) (uuid.UUID, string) {
@@ -503,14 +523,18 @@ func TestRateLimit(t *testing.T) {
 
 func TestPaymentsWorkWithoutRedis(t *testing.T) {
 	t.Parallel()
-	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client := app.NewRedis("127.0.0.1:1")
 	defer func() { _ = client.Close() }()
 	f := newAPI(t, fixtureOptions{redis: client, burst: 1})
 	_, key := f.newMerchant(t)
+	started := time.Now()
 	for range 3 {
 		if got := f.post(t, key, "/v1/payments", okPayment).want(t, 201, ""); got.text(t, "status") != "captured" {
 			t.Errorf("status = %s, want captured", got.text(t, "status"))
 		}
+	}
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Errorf("three payments took %v without Redis", took)
 	}
 }
 
