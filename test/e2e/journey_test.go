@@ -53,10 +53,11 @@ func TestJourney(t *testing.T) {
 	}
 
 	for _, provider := range []string{"alpha", "bravo"} {
-		id := importSettlement(t, provider)
-		waitFor(t, 60*time.Second, provider+"'s settlement is matched", func() bool {
-			return call(t, adminKey, "GET", "/v1/admin/settlements/"+id, "")["pending"] == 0.0
-		})
+		for _, id := range importSettlements(t, provider) {
+			waitFor(t, 60*time.Second, provider+"'s settlement is matched", func() bool {
+				return call(t, adminKey, "GET", "/v1/admin/settlements/"+id, "")["pending"] == 0.0
+			})
+		}
 	}
 	db := connect(t, appDB)
 	if n := count(t, db, `SELECT count(*) FROM provider_operations o JOIN payments p ON p.id = o.payment_id

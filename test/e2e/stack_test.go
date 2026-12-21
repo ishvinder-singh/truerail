@@ -186,17 +186,24 @@ func (r *receiver) types() map[string]int {
 	return counts
 }
 
-// importSettlement closes the provider's batch and hands its file to Truerail.
-func importSettlement(t *testing.T, provider string) string {
+// importSettlements closes the provider's batches until one is empty and hands every
+// file to Truerail.
+func importSettlements(t *testing.T, provider string) (ids []string) {
 	t.Helper()
-	response, err := web.Post(simulatorURL+"/sim/settlements/"+provider, "", nil)
-	if err != nil {
-		t.Fatal(err)
+	for {
+		response, err := web.Post(simulatorURL+"/sim/settlements/"+provider, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("close settlement: %d %v", response.StatusCode, err)
+		}
+		if bytes.Count(content, []byte("\n")) == 1 {
+			return ids
+		}
+		path := "/v1/admin/settlements?provider=" + provider + "&settlement_id=" + response.Header.Get("Settlement-Id")
+		ids = append(ids, call(t, adminKey, "POST", path, string(content))["id"].(string))
 	}
-	defer func() { _ = response.Body.Close() }()
-	content, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("close settlement: %d %v", response.StatusCode, err)
-	}
-	return call(t, adminKey, "POST", "/v1/admin/settlements?provider="+provider+"&settlement_id="+response.Header.Get("Settlement-Id"), string(content))["id"].(string)
 }

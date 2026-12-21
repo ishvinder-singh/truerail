@@ -243,14 +243,15 @@ func TestChaos(t *testing.T) {
 	}
 
 	for _, provider := range []string{"alpha", "bravo"} {
-		id := importSettlement(t, provider)
-		var file object
-		waitFor(t, 3*time.Minute, provider+"'s settlement is processed", func() bool {
-			file = call(t, adminKey, "GET", "/v1/admin/settlements/"+id, "")
-			return file["pending"] == 0.0
-		})
-		if rows := count(t, app, "SELECT count(*) FROM settlement_rows WHERE file_id = $1", id); file["matched"] != float64(rows) {
-			t.Errorf("%s: %v of %d rows match", provider, file["matched"], rows)
+		for _, id := range importSettlements(t, provider) {
+			var file object
+			waitFor(t, 3*time.Minute, provider+"'s settlement is processed", func() bool {
+				file = call(t, adminKey, "GET", "/v1/admin/settlements/"+id, "")
+				return file["pending"] == 0.0
+			})
+			if rows := count(t, app, "SELECT count(*) FROM settlement_rows WHERE file_id = $1", id); file["matched"] != float64(rows) {
+				t.Errorf("%s: %v of %d rows match", provider, file["matched"], rows)
+			}
 		}
 	}
 	if n := count(t, app, `SELECT count(*) FROM provider_operations WHERE kind IN ('capture', 'refund')

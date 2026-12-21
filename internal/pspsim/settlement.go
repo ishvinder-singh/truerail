@@ -16,7 +16,11 @@ import (
 // feeBasisPoints is what the providers keep of each capture. Refunds are free.
 const feeBasisPoints = 150
 
-// closeSettlement puts every operation that is not settled yet into a new
+// settlementLimit keeps a file below the 10 MiB that Truerail accepts, even if a fault
+// writes every row twice.
+const settlementLimit = 40_000
+
+// closeSettlement puts the oldest operations that are not settled yet into a new
 // settlement and returns its file. Real providers do this once a day.
 func (s *Server) closeSettlement(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
@@ -27,8 +31,11 @@ func (s *Server) closeSettlement(w http.ResponseWriter, r *http.Request) {
 	id := fmt.Sprintf("%s-%s-%s", provider, time.Now().UTC().Format("20060102"), uuid.New().String()[:8])
 	if _, err := s.engine.pool.Exec(r.Context(),
 		`UPDATE operations SET settlement_id = $1
-		 WHERE provider = $2 AND settlement_id IS NULL AND decline_code = '' AND kind IN ('capture', 'refund')`,
-		id, provider); err != nil {
+		 WHERE id IN (
+		     SELECT id FROM operations
+		     WHERE provider = $2 AND settlement_id IS NULL AND decline_code = '' AND kind IN ('capture', 'refund')
+		     ORDER BY created_at, id LIMIT $3 FOR UPDATE)`,
+		id, provider, settlementLimit); err != nil {
 		s.fail(w, fmt.Errorf("close settlement: %w", err))
 		return
 	}
