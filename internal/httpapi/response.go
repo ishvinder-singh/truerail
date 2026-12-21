@@ -94,7 +94,11 @@ func (s *Server) badParameter(w http.ResponseWriter, r *http.Request, err error)
 		s.problem(w, r, http.StatusBadRequest, "idempotency_key_missing", "send a unique Idempotency-Key header")
 		return
 	}
-	s.problem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+	detail := err.Error()
+	if invalid, ok := errors.AsType[*api.InvalidParamFormatError](err); ok {
+		detail = fmt.Sprintf("parameter %s has the wrong format", invalid.ParamName)
+	}
+	s.problem(w, r, http.StatusBadRequest, "invalid_request", detail)
 }
 
 func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
@@ -111,10 +115,17 @@ func decode(r *http.Request, target any, optional bool) error {
 	if len(body) == 0 && optional {
 		return nil
 	}
-	if err := json.Unmarshal(body, target, json.RejectUnknownMembers(true)); err != nil {
-		return invalidf("invalid JSON body: %s", err)
+	err = json.Unmarshal(body, target, json.RejectUnknownMembers(true))
+	if err == nil {
+		return nil
 	}
-	return nil
+	if semantic, ok := errors.AsType[*json.SemanticError](err); ok {
+		if errors.Is(err, json.ErrUnknownName) {
+			return invalidf("unknown field %s", semantic.JSONPointer)
+		}
+		return invalidf("wrong type at %q", semantic.JSONPointer)
+	}
+	return invalidf("the body is not valid JSON")
 }
 
 func page[T any](rows []T, limit int) ([]T, bool) {
