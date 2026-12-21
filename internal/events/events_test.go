@@ -279,7 +279,8 @@ func TestDatabaseErrorsAreRetried(t *testing.T) {
 
 func TestUnreadableMessages(t *testing.T) {
 	f := newFixture(t)
-	client, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBroker(t)))
+	// A new topic takes a moment to appear.
+	client, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBroker(t)), kgo.UnknownTopicRetries(-1))
 	if err != nil {
 		t.Fatal(err)
 	}

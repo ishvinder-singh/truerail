@@ -48,6 +48,7 @@ func (healthy) Report(context.Context, string, bool)        {}
 
 type fixture struct {
 	pool     *pgxpool.Pool
+	faults   *testkit.Faults
 	sim      string
 	merchant uuid.UUID
 	admin    uuid.UUID
@@ -59,7 +60,8 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	t.Parallel()
-	f := &fixture{pool: testkit.NewDatabase(t).App, merchant: uuid.NewV7()}
+	db := testkit.NewDatabase(t)
+	f := &fixture{pool: db.App, faults: db.Faults, merchant: uuid.NewV7()}
 	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{APIKey: "secret", HangFor: 2 * time.Second}, quiet)
 	if err != nil {
 		t.Fatal(err)

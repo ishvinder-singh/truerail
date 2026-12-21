@@ -30,7 +30,7 @@ func (r *Reader) String(name, fallback string) string {
 }
 
 func (r *Reader) Duration(name string, fallback time.Duration) time.Duration {
-	return parse(r, name, fallback, func(value string) (time.Duration, error) {
+	return r.parse(name, fallback, func(value string) (time.Duration, error) {
 		d, err := time.ParseDuration(value)
 		if err == nil && d <= 0 {
 			err = errors.New("must be positive")
@@ -40,7 +40,7 @@ func (r *Reader) Duration(name string, fallback time.Duration) time.Duration {
 }
 
 func (r *Reader) Int(name string, fallback int) int {
-	return parse(r, name, fallback, func(value string) (int, error) {
+	return r.parse(name, fallback, func(value string) (int, error) {
 		n, err := strconv.Atoi(value)
 		if err == nil && n <= 0 {
 			err = errors.New("must be positive")
@@ -49,9 +49,9 @@ func (r *Reader) Int(name string, fallback int) int {
 	})
 }
 
-func (r *Reader) Bool(name string) bool { return parse(r, name, false, strconv.ParseBool) }
+func (r *Reader) Bool(name string) bool { return r.parse(name, false, strconv.ParseBool) }
 
-func parse[T any](r *Reader, name string, fallback T, fn func(string) (T, error)) T {
+func (r *Reader) parse[T any](name string, fallback T, fn func(string) (T, error)) T {
 	value := os.Getenv(name)
 	if value == "" {
 		return fallback

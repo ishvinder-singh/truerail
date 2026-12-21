@@ -52,6 +52,8 @@ type apiFixture struct {
 type fixtureOptions struct {
 	redis *redis.Client
 	burst int
+	// silentProviders stops the simulator from sending webhooks.
+	silentProviders bool
 }
 
 func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
@@ -65,9 +67,13 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 		o.burst = 10_000
 	}
 	httpServer := httptest.NewUnstartedServer(nil)
+	webhookURL := "http://" + httpServer.Listener.Addr().String() + "/v1/provider-webhooks"
+	if o.silentProviders {
+		webhookURL = ""
+	}
 	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{
 		APIKey: "secret", HangFor: 2 * time.Second, LateDelay: time.Second,
-		WebhookURL: "http://" + httpServer.Listener.Addr().String() + "/v1/provider-webhooks", WebhookSecret: "hook-secret",
+		WebhookURL: webhookURL, WebhookSecret: "hook-secret",
 	}, log)
 	if err != nil {
 		t.Fatal(err)

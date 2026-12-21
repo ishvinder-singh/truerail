@@ -67,6 +67,7 @@ func (r *receiver) all() []received {
 
 type fixture struct {
 	pool     *pgxpool.Pool
+	faults   *testkit.Faults
 	service  *webhook.Service
 	merchant uuid.UUID
 }
@@ -74,7 +75,8 @@ type fixture struct {
 func newFixture(t *testing.T, change func(*webhook.Config)) *fixture {
 	t.Helper()
 	t.Parallel()
-	pool := testkit.NewDatabase(t).App
+	db := testkit.NewDatabase(t)
+	pool := db.App
 	config := webhook.DefaultConfig()
 	config.AllowPrivate = true
 	config.RetryDelays = []time.Duration{0, 0}
@@ -86,7 +88,7 @@ func newFixture(t *testing.T, change func(*webhook.Config)) *fixture {
 		t.Fatal(err)
 	}
 	return &fixture{
-		pool: pool, merchant: testkit.NewMerchant(t, pool),
+		pool: pool, faults: db.Faults, merchant: testkit.NewMerchant(t, pool),
 		service: webhook.NewService(pool, cipher, config, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
 }
@@ -383,4 +385,27 @@ func TestOtherMerchantsAreIsolated(t *testing.T) {
 	if deliveries, err := f.service.Deliveries(t.Context(), stranger, nil, 10); err != nil || len(deliveries) != 0 {
 		t.Errorf("a stranger sees %d deliveries, %v", len(deliveries), err)
 	}
+}
+
+func TestDeliverySurvivesEveryFailedStatement(t *testing.T) {
+	f := newFixture(t, func(c *webhook.Config) { c.RetryDelays = slices.Repeat([]time.Duration{0}, 7) })
+	hooks := newReceiver(t)
+	f.create(t, hooks.URL)
+	f.faults.EachStatement(t, func() func() error {
+		f.fanOut(t, uuid.New())
+		return func() error { _, err := f.service.SendDue(t.Context(), 100); return err }
+	}, func(func() error, string, error) {
+		// The lease of a delivery whose result was lost runs out.
+		if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.service.SendDue(t.Context(), 100); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.deliveries(t) {
+			if d.Status != "delivered" {
+				t.Errorf("delivery is %s after %d attempts, want delivered", d.Status, d.Attempts)
+			}
+		}
+	})
 }

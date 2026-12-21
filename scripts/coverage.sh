@@ -15,11 +15,11 @@ awk '
         for (name in total) {
             percent = 100 * covered[name] / total[name]
             low = (name in minimum) && percent < minimum[name]
-            printf "%-12s %5.1f%%%s\n", name, percent, low ? "  below " minimum[name] "%" : "" | "sort"
+            printf "%-12s %5.1f%%%s\n", name, percent, (low ? "  below " minimum[name] "%" : "") | "sort"
             failed = failed || low
         }
         close("sort")
         percent = 100 * done / all
-        printf "%-12s %5.1f%%%s\n", "all", percent, percent < 90 ? "  below 90%" : ""
+        printf "%-12s %5.1f%%%s\n", "all", percent, (percent < 90 ? "  below 90%" : "")
         exit (failed || percent < 90)
     }' "$1"

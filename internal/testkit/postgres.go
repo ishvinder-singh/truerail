@@ -56,6 +56,8 @@ type Database struct {
 	App      *pgxpool.Pool
 	AppURL   string
 	OwnerURL string
+	// Faults applies to App.
+	Faults *Faults
 }
 
 // NewDatabase gives the test its own migrated database.
@@ -71,12 +73,18 @@ func NewDatabase(t testing.TB) Database {
 		t.Fatal(err)
 	}
 	appURL := withDatabase(t, templateURL, name, url.UserPassword("truerail_app", appPassword))
-	pool, err := postgres.Open(t.Context(), appURL)
+	config, err := pgxpool.ParseConfig(appURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults := &Faults{}
+	config.ConnConfig.Tracer = faults
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return Database{App: pool, AppURL: appURL, OwnerURL: withDatabase(t, templateURL, name, nil)}
+	return Database{App: pool, AppURL: appURL, OwnerURL: withDatabase(t, templateURL, name, nil), Faults: faults}
 }
 
 // StartOutage closes every connection and refuses new ones until end is called.
