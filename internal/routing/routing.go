@@ -83,7 +83,7 @@ func (r *Router) Replace(ctx context.Context, merchant uuid.UUID, rules []Rule) 
 		}
 		for i, rule := range rules {
 			if err := q.InsertRoutingRule(ctx, dbgen.InsertRoutingRuleParams{
-				ID: uuid.NewV7(), MerchantID: merchant, Priority: int32(i), //nolint:gosec // The API allows 50 rules.
+				ID: uuid.NewV7(), MerchantID: merchant, Priority: int32(i),
 				Currency: rule.Currency, MinAmount: rule.MinAmount, MaxAmount: rule.MaxAmount, Providers: rule.Providers,
 			}); err != nil {
 				return fmt.Errorf("insert routing rule: %w", err)

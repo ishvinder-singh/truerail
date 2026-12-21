@@ -1,0 +1,83 @@
+name: truerail
+
+x-core: &core
+  DATABASE_URL: postgres://truerail_app:app@postgres:5432/truerail
+  REDIS_ADDRESS: redis:6379
+  ALPHA_URL: http://pspsim:9090
+  ALPHA_API_KEY: simulator
+  BRAVO_URL: http://pspsim:9090
+  BRAVO_API_KEY: simulator
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: truerail
+      POSTGRES_PASSWORD: truerail
+      POSTGRES_DB: truerail
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./deploy/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U truerail -d pspsim]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    build: .
+    image: truerail
+    command: [/usr/local/bin/truerailctl, migrate]
+    environment:
+      DATABASE_URL: postgres://truerail:truerail@postgres:5432/truerail
+      APP_DB_PASSWORD: app
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  seed:
+    image: truerail
+    command: [/usr/local/bin/truerailctl, seed]
+    environment:
+      DATABASE_URL: postgres://truerail:truerail@postgres:5432/truerail
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  pspsim:
+    image: truerail
+    command: [/usr/local/bin/pspsim]
+    environment:
+      DATABASE_URL: postgres://truerail:truerail@postgres:5432/pspsim
+      API_KEY: simulator
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  api:
+    image: truerail
+    command: [/usr/local/bin/api]
+    environment: *core
+    ports: ["127.0.0.1:8080:8080"]
+    stop_grace_period: 30s
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  worker:
+    image: truerail
+    command: [/usr/local/bin/worker]
+    environment: *core
+    stop_grace_period: 30s
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+volumes:
+  postgres:

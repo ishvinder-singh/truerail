@@ -57,6 +57,23 @@ func Migrate(ctx context.Context, url string) (err error) {
 	return nil
 }
 
+// EnableAppRole lets the services log in as the restricted role from the migrations.
+func EnableAppRole(ctx context.Context, url, password string) (err error) {
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		return fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer func() { err = errors.Join(err, conn.Close(context.WithoutCancel(ctx))) }()
+	var statement string
+	if err := conn.QueryRow(ctx, `SELECT format('ALTER ROLE truerail_app LOGIN PASSWORD %L', $1::text)`, password).Scan(&statement); err != nil {
+		return fmt.Errorf("quote password: %w", err)
+	}
+	if _, err := conn.Exec(ctx, statement); err != nil {
+		return fmt.Errorf("enable service role: %w", err)
+	}
+	return nil
+}
+
 // Beginner is a connection pool or connection that can start a transaction.
 type Beginner interface {
 	Begin(ctx context.Context) (pgx.Tx, error)

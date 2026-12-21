@@ -1,6 +1,15 @@
 export GOBIN := $(CURDIR)/bin
 
-.PHONY: tools generate lint test cover
+.PHONY: up down reset tools generate lint test
+
+up:
+	docker compose up --build --detach --wait --wait-timeout 120 api worker pspsim
+
+down:
+	docker compose down
+
+reset:
+	docker compose down --volumes
 
 tools:
 	go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
@@ -9,6 +18,7 @@ tools:
 
 generate:
 	bin/sqlc generate
+	bin/oapi-codegen -config api/codegen.yaml api/openapi.yaml
 
 lint:
 	bin/golangci-lint run ./...

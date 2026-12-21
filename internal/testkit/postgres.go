@@ -48,7 +48,7 @@ var startPostgres = sync.OnceValues(func() (string, error) {
 	if err := postgres.Migrate(ctx, ownerURL); err != nil {
 		return "", err
 	}
-	return ownerURL, execOnce(ctx, ownerURL, "ALTER ROLE truerail_app LOGIN PASSWORD '"+appPassword+"'")
+	return ownerURL, postgres.EnableAppRole(ctx, ownerURL, appPassword)
 })
 
 type Database struct {

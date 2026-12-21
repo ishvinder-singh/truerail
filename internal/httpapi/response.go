@@ -1,0 +1,137 @@
+package httpapi
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/ishvinder-singh/truerail/internal/api"
+	"github.com/ishvinder-singh/truerail/internal/idempotency"
+	"github.com/ishvinder-singh/truerail/internal/ledger"
+	"github.com/ishvinder-singh/truerail/internal/merchant"
+	"github.com/ishvinder-singh/truerail/internal/payment"
+	"github.com/ishvinder-singh/truerail/internal/routing"
+)
+
+func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, body any) {
+	encoded, err := json.Marshal(body, json.Deterministic(true))
+	if err != nil {
+		s.fail(w, r, fmt.Errorf("encode response: %w", err))
+		return
+	}
+	s.writeRaw(w, status, encoded)
+}
+
+func (s *Server) writeRaw(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) problem(w http.ResponseWriter, r *http.Request, status int, code, detail string) {
+	p := api.Problem{Type: "about:blank", Title: http.StatusText(status), Status: int32(status), Code: code} //nolint:gosec // HTTP status codes fit in int32.
+	if detail != "" {
+		p.Detail = &detail
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	if err := json.MarshalWrite(w, p); err != nil {
+		s.Log.WarnContext(r.Context(), "write response", "error", err)
+	}
+}
+
+type invalidRequest struct{ detail string }
+
+func (e invalidRequest) Error() string { return e.detail }
+
+func invalidf(format string, args ...any) error { return invalidRequest{fmt.Sprintf(format, args...)} }
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if invalid, ok := errors.AsType[invalidRequest](err); ok {
+		s.problem(w, r, http.StatusBadRequest, "invalid_request", invalid.detail)
+		return
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		s.problem(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "the body may have 64 KiB at most")
+		return
+	}
+	for _, known := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{payment.ErrNotFound, http.StatusNotFound, "not_found"},
+		{merchant.ErrNotFound, http.StatusNotFound, "not_found"},
+		{routing.ErrMerchantNotFound, http.StatusNotFound, "not_found"},
+		{payment.ErrInvalidState, http.StatusConflict, "invalid_state"},
+		{payment.ErrAmountTooLarge, http.StatusUnprocessableEntity, "amount_too_large"},
+		{payment.ErrCurrencyUnsupported, http.StatusUnprocessableEntity, "currency_not_supported"},
+		{ledger.ErrInsufficientBalance, http.StatusUnprocessableEntity, "insufficient_balance"},
+		{idempotency.ErrMismatch, http.StatusUnprocessableEntity, "idempotency_key_reused"},
+		{routing.ErrInvalidRule, http.StatusUnprocessableEntity, "invalid_routing_rule"},
+	} {
+		if errors.Is(err, known.err) {
+			s.problem(w, r, known.status, known.code, err.Error())
+			return
+		}
+	}
+	if errors.Is(err, idempotency.ErrInProgress) {
+		setRetryAfter(w, time.Second)
+		s.problem(w, r, http.StatusConflict, "request_in_progress", err.Error())
+		return
+	}
+	s.Log.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
+	s.problem(w, r, http.StatusInternalServerError, "internal", "")
+}
+
+func (s *Server) badParameter(w http.ResponseWriter, r *http.Request, err error) {
+	if missing, ok := errors.AsType[*api.RequiredHeaderError](err); ok && missing.ParamName == "Idempotency-Key" {
+		s.problem(w, r, http.StatusBadRequest, "idempotency_key_missing", "send a unique Idempotency-Key header")
+		return
+	}
+	s.problem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+}
+
+func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+}
+
+// decode reads a JSON body and rejects unknown fields. An empty body is allowed if
+// optional is true.
+func decode(r *http.Request, target any, optional bool) error {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return fmt.Errorf("read request: %w", err)
+	}
+	if len(body) == 0 && optional {
+		return nil
+	}
+	if err := json.Unmarshal(body, target, json.RejectUnknownMembers(true)); err != nil {
+		return invalidf("invalid JSON body: %s", err)
+	}
+	return nil
+}
+
+func page[T any](rows []T, limit int) ([]T, bool) {
+	if len(rows) > limit {
+		return rows[:limit], true
+	}
+	return rows, false
+}
+
+const defaultPageSize = 20
+
+func pageSize(limit *api.Limit) (int32, error) {
+	if limit == nil {
+		return defaultPageSize, nil
+	}
+	if *limit < 1 || *limit > 100 {
+		return 0, invalidf("limit must be between 1 and 100")
+	}
+	return *limit, nil
+}
