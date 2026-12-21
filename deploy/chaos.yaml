@@ -1,0 +1,22 @@
+# Shorter waits, so that faults resolve within the test. The order between them is the
+# same as in production.
+x-short: &short
+  PROVIDER_TIMEOUT: 1s
+  INLINE_BUDGET: 1500ms
+  STALE_AFTER: 4s
+  BRAVO_ACCEPTANCE_WINDOW: 8s
+  REVIEW_AFTER: 15s
+  RATE_LIMIT_PER_SECOND: 100000
+  RATE_LIMIT_BURST: 100000
+  OTLP_TRACES_URL: ""
+
+services:
+  api:
+    environment: *short
+  worker:
+    environment: *short
+  pspsim:
+    environment:
+      HANG_FOR: 2s
+      LATE_DELAY: 2s
+      OTLP_TRACES_URL: ""

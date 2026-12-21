@@ -79,6 +79,23 @@ func NewDatabase(t testing.TB) Database {
 	return Database{App: pool, AppURL: appURL, OwnerURL: withDatabase(t, templateURL, name, nil)}
 }
 
+// StartOutage closes every connection and refuses new ones until end is called.
+func (d Database) StartOutage(t testing.TB) (end func()) {
+	t.Helper()
+	name := d.App.Config().ConnConfig.Database
+	adminURL := withDatabase(t, d.OwnerURL, "postgres", nil)
+	allow := func(allowed bool) {
+		if err := execOnce(context.WithoutCancel(t.Context()), adminURL, fmt.Sprintf("ALTER DATABASE %s ALLOW_CONNECTIONS %t", name, allowed)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow(false)
+	if err := execOnce(t.Context(), adminURL, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+name+"'"); err != nil {
+		t.Fatal(err)
+	}
+	return func() { allow(true) }
+}
+
 // NewEmptyDatabase returns an owner connection to a database without tables.
 func NewEmptyDatabase(t testing.TB) *pgxpool.Pool {
 	t.Helper()

@@ -95,8 +95,14 @@ func (c *Core) Close() error {
 	return c.Redis.Close()
 }
 
+// quietRedis drops the client's own messages, because callers log every failure.
+type quietRedis struct{}
+
+func (quietRedis) Printf(context.Context, string, ...any) {}
+
 // NewRedis returns a client that fails fast, since every use of Redis has a fallback.
 func NewRedis(address string) *redis.Client {
+	redis.SetLogger(quietRedis{})
 	return redis.NewClient(&redis.Options{
 		Addr: address, DialTimeout: redisTimeout, ReadTimeout: redisTimeout, WriteTimeout: redisTimeout,
 		MaxRetries: -1, DialerRetries: 1,
@@ -113,6 +119,7 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	settings.SendTimeout = env.Duration("PROVIDER_TIMEOUT", settings.SendTimeout)
 	settings.StaleAfter = env.Duration("STALE_AFTER", settings.StaleAfter)
 	settings.InlineBudget = env.Duration("INLINE_BUDGET", settings.InlineBudget)
+	settings.ReviewAfter = env.Duration("REVIEW_AFTER", settings.ReviewAfter)
 	settings.PaymentTTL = env.Duration("PAYMENT_TTL", settings.PaymentTTL)
 	settings.AuthorizationTTL = env.Duration("AUTHORIZATION_TTL", settings.AuthorizationTTL)
 	window := env.Duration("BRAVO_ACCEPTANCE_WINDOW", time.Minute)

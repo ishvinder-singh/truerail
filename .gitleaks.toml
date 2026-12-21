@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public values for local development and API examples"
+regexTarget = "secret"
+regexes = [
+    "^ZGV2ZWxvcG1lbnQta2V5LWRvLW5vdC11c2UtaXQhISE=$",
+    "^whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw$",
+]

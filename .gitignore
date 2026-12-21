@@ -2,3 +2,5 @@
 /coverage/
 .env
 .DS_Store
+chaos.log
+coverage.out

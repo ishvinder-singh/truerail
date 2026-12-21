@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,11 +16,15 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/ledger"
 	"github.com/ishvinder-singh/truerail/internal/merchant"
 	"github.com/ishvinder-singh/truerail/internal/payment"
+	"github.com/ishvinder-singh/truerail/internal/postgres"
 	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
+
+// statusClientGone appears only in logs and metrics. nginx uses the same code.
+const statusClientGone = 499
 
 func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, body any) {
 	encoded, err := json.Marshal(body, json.Deterministic(true))
@@ -98,7 +103,16 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.problem(w, r, http.StatusConflict, "request_in_progress", err.Error())
 		return
 	}
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		w.WriteHeader(statusClientGone)
+		return
+	}
 	s.Log.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
+	if postgres.IsTransient(err) {
+		setRetryAfter(w, time.Second)
+		s.problem(w, r, http.StatusServiceUnavailable, "unavailable", "send the request again with the same Idempotency-Key")
+		return
+	}
 	s.problem(w, r, http.StatusInternalServerError, "internal", "")
 }
 

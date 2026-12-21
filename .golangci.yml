@@ -1,4 +1,6 @@
 version: "2"
+run:
+  build-tags: [e2e]
 linters:
   default: standard
   enable:
@@ -45,7 +47,7 @@ linters:
   exclusions:
     generated: strict
     rules:
-      - path: (_test\.go|internal/testkit/)
+      - path: (_test\.go|internal/testkit/|test/)
         linters: [gosec, noctx]
       - path: internal/pspsim/
         text: G404

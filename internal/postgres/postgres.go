@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -100,6 +102,26 @@ func InTx(ctx context.Context, conn Beginner, fn func(tx pgx.Tx) error) error {
 
 func isRetryable(err error) bool {
 	return hasCode(err, codeSerializationFailure) || hasCode(err, codeDeadlockDetected)
+}
+
+// IsTransient reports whether the database is at fault rather than the request.
+func IsTransient(err error) bool {
+	// This comes first because it can wrap a PgError with any code.
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		return true
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		_, network := errors.AsType[net.Error](err)
+		return network || pgconn.SafeToRetry(err) ||
+			errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, pgx.ErrTxClosed)
+	}
+	switch pgErr.Code[:2] {
+	// Connection, rollback, resources, operator intervention, system error.
+	case "08", "40", "53", "57", "58":
+		return true
+	}
+	return false
 }
 
 func IsForeignKeyViolation(err error) bool { return hasCode(err, codeForeignKeyViolation) }

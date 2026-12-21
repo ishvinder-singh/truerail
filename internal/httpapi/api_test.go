@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"io"
@@ -539,6 +540,38 @@ func TestPaymentsWorkWithoutRedis(t *testing.T) {
 	}
 	if took := time.Since(started); took > 1500*time.Millisecond {
 		t.Errorf("three payments took %v without Redis", took)
+	}
+}
+
+func TestDatabaseOutage(t *testing.T) {
+	t.Parallel()
+	f := newAPI(t, fixtureOptions{})
+	_, key := f.newMerchant(t)
+	end := f.db.StartOutage(t)
+	for range 5 {
+		got := f.call(t, key, "POST", "/v1/payments", okPayment, "Idempotency-Key", "outage").want(t, 503, "unavailable")
+		if got.header.Get("Retry-After") != "1" {
+			t.Errorf("Retry-After = %q, want 1", got.header.Get("Retry-After"))
+		}
+	}
+	f.call(t, "", "GET", "/readyz", "").want(t, 503, "unavailable")
+	f.call(t, "", "GET", "/healthz", "").want(t, 204, "")
+	end()
+	f.call(t, key, "POST", "/v1/payments", okPayment, "Idempotency-Key", "outage").want(t, 201, "")
+}
+
+func TestClientThatLeavesIsNoServerError(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	server := &httpapi.Server{Log: slog.New(slog.NewTextHandler(&out, nil)), Merchants: merchant.NewService(testkit.NewDatabase(t).App)}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	request := httptest.NewRequestWithContext(ctx, "GET", "/v1/payments", nil)
+	request.Header.Set("Authorization", "Bearer tr_00000000000000000000000000000001_x")
+	w := httptest.NewRecorder()
+	server.Handler().ServeHTTP(w, request)
+	if w.Code != 499 || strings.Contains(out.String(), "ERROR") {
+		t.Errorf("status = %d, log = %s", w.Code, out.String())
 	}
 }
 

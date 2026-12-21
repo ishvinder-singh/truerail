@@ -2,18 +2,14 @@ package events
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"slices"
 	"strconv"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel/attribute"
@@ -28,6 +24,8 @@ const (
 	maxHandlerErrors = 3
 	retryBase        = 100 * time.Millisecond
 	retryMax         = 10 * time.Second
+	// After a crash, the partitions of a consumer stay unread for this long.
+	sessionTimeout = 10 * time.Second
 )
 
 type Event struct {
@@ -58,6 +56,7 @@ func (b *Bus) NewConsumer(name string, pool *pgxpool.Pool, handler Handler, log 
 		kgo.ConsumeTopics(b.topic),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
+		kgo.SessionTimeout(sessionTimeout),
 	)
 	if err != nil {
 		return nil, err
@@ -104,7 +103,7 @@ func (c *Consumer) consume(ctx context.Context, record *kgo.Record) {
 		if err == nil {
 			return
 		}
-		if !isTransient(err) {
+		if !postgres.IsTransient(err) {
 			failures++
 		}
 		if failures == maxHandlerErrors {
@@ -174,21 +173,4 @@ func decode(record *kgo.Record) (Event, error) {
 		ID: id, MerchantID: merchant, Type: headers[headerEventType], Payload: record.Value,
 		traceparent: headers[headerTraceparent],
 	}, nil
-}
-
-// isTransient reports whether the database is at fault rather than the event.
-func isTransient(err error) bool {
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	if !ok {
-		_, connecting := errors.AsType[*pgconn.ConnectError](err)
-		_, network := errors.AsType[net.Error](err)
-		return connecting || network || pgconn.SafeToRetry(err) ||
-			errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, pgx.ErrTxClosed)
-	}
-	switch pgErr.Code[:2] {
-	// Connection, rollback, resources, operator intervention, system error.
-	case "08", "40", "53", "57", "58":
-		return true
-	}
-	return false
 }

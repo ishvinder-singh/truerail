@@ -96,6 +96,7 @@ services:
   pspsim:
     image: truerail
     command: [/usr/local/bin/pspsim]
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgres://truerail:truerail@postgres:5432/pspsim
       API_KEY: simulator
@@ -116,6 +117,7 @@ services:
     image: truerail
     command: [/usr/local/bin/api]
     environment: *core
+    restart: unless-stopped
     ports: ["127.0.0.1:8080:8080"]
     healthcheck:
       <<: *health
@@ -129,6 +131,9 @@ services:
     image: truerail
     command: [/usr/local/bin/worker]
     environment: *core
+    restart: unless-stopped
+    # Lets webhooks reach a receiver on this computer.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck:
       <<: *health
       test: [CMD, /usr/local/bin/truerailctl, health, "http://localhost:9100/healthz"]
