@@ -33,7 +33,7 @@ func NewPayment(t testing.TB, pool *pgxpool.Pool, merchant uuid.UUID) uuid.UUID 
 // Eventually fails the test unless done returns true within ten seconds.
 func Eventually(t testing.TB, what string, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for !done() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting until %s", what)

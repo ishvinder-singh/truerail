@@ -35,7 +35,7 @@ test:
 	go test -race ./...
 
 cover:
-	go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/... > /dev/null
+	go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/...
 	scripts/coverage.sh coverage.out
 
 vulnerabilities:

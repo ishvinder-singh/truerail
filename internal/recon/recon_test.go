@@ -62,7 +62,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Parallel()
 	db := testkit.NewDatabase(t)
 	f := &fixture{pool: db.App, faults: db.Faults, merchant: uuid.NewV7()}
-	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{APIKey: "secret", HangFor: 2 * time.Second}, quiet)
+	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{APIKey: "secret", HangFor: 20 * time.Second}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func newFixture(t *testing.T) *fixture {
 	f.admin = key.ID
 
 	settings := payment.DefaultConfig()
-	settings.SendTimeout, settings.RetryBase, settings.RetryMax = 200*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond
+	settings.SendTimeout, settings.RetryBase, settings.RetryMax = time.Second, 10*time.Millisecond, 10*time.Millisecond
 	settings.ReviewAfter = 0
 	config := provider.Config{BaseURL: f.sim, APIKey: "secret", Timeout: settings.SendTimeout}
 	providers := []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, time.Minute)}

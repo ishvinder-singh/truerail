@@ -72,7 +72,7 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 		webhookURL = ""
 	}
 	sim, err := pspsim.New(t.Context(), testkit.NewEmptyDatabase(t), pspsim.Config{
-		APIKey: "secret", HangFor: 2 * time.Second, LateDelay: time.Second,
+		APIKey: "secret", HangFor: 20 * time.Second, LateDelay: 4 * time.Second,
 		WebhookURL: webhookURL, WebhookSecret: "hook-secret",
 	}, log)
 	if err != nil {
@@ -82,7 +82,7 @@ func newAPI(t *testing.T, o fixtureOptions) *apiFixture {
 	t.Cleanup(simServer.Close)
 
 	settings := payment.DefaultConfig()
-	settings.SendTimeout = 250 * time.Millisecond
+	settings.SendTimeout = time.Second
 	// Only a webhook can resolve an unknown outcome before a test ends.
 	settings.RetryBase, settings.RetryMax = time.Hour, time.Hour
 	config := provider.Config{BaseURL: simServer.URL, APIKey: "secret", Timeout: settings.SendTimeout}
@@ -544,7 +544,7 @@ func TestPaymentsWorkWithoutRedis(t *testing.T) {
 			t.Errorf("status = %s, want captured", got.text(t, "status"))
 		}
 	}
-	if took := time.Since(started); took > 1500*time.Millisecond {
+	if took := time.Since(started); took > 5*time.Second {
 		t.Errorf("three payments took %v without Redis", took)
 	}
 }

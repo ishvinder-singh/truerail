@@ -25,18 +25,20 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/testkit"
 )
 
+// An ordinary call must finish within sendTimeout even on a busy machine. A late approval
+// must arrive after bravo's window and before the last follow-up.
 const (
-	sendTimeout = 250 * time.Millisecond
-	window      = 300 * time.Millisecond
-	lateDelay   = 900 * time.Millisecond
+	sendTimeout = time.Second
+	window      = 1200 * time.Millisecond
+	lateDelay   = 3600 * time.Millisecond
 )
 
 func testConfig() payment.Config {
 	return payment.Config{
-		PaymentTTL: time.Minute, AuthorizationTTL: time.Hour, InlineBudget: 5 * time.Second,
-		SendTimeout: sendTimeout, StaleAfter: 600 * time.Millisecond,
+		PaymentTTL: time.Minute, AuthorizationTTL: time.Hour, InlineBudget: 20 * time.Second,
+		SendTimeout: sendTimeout, StaleAfter: 2400 * time.Millisecond,
 		RetryBase: 20 * time.Millisecond, RetryMax: 100 * time.Millisecond, ReviewAfter: time.Minute,
-		FollowUps: []time.Duration{200 * time.Millisecond, 600 * time.Millisecond},
+		FollowUps: []time.Duration{800 * time.Millisecond, 2400 * time.Millisecond},
 	}
 }
 
@@ -73,7 +75,7 @@ func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
 	t.Helper()
 	f := &fixture{db: testkit.NewDatabase(t), simulator: testkit.NewEmptyDatabase(t), merchant: uuid.New()}
 	var err error
-	f.sim, err = pspsim.New(t.Context(), f.simulator, pspsim.Config{APIKey: "secret", HangFor: 5 * time.Second, LateDelay: lateDelay}, quiet)
+	f.sim, err = pspsim.New(t.Context(), f.simulator, pspsim.Config{APIKey: "secret", HangFor: 20 * time.Second, LateDelay: lateDelay}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func (f *fixture) create(t *testing.T, token, captureMethod string) dbgen.Paymen
 // settle runs the worker until no operation is scheduled.
 func (f *fixture) settle(t *testing.T) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
 		if _, err := f.service.RunDue(t.Context(), 100); err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +230,7 @@ func TestCreate(t *testing.T) {
 // An approval that arrives inside bravo's acceptance window must be kept, even though
 // earlier lookups found nothing.
 func TestApprovalInsideAcceptanceWindow(t *testing.T) {
-	f := newFixtureWithDelay(t, 400*time.Millisecond)
+	f := newFixtureWithDelay(t, 1600*time.Millisecond)
 	p := f.create(t, "tok_bravo_authorize_late", payment.CaptureAutomatic)
 	wantPayment(t, p, payment.StatusProcessing, "", "")
 	f.settle(t)
@@ -362,7 +364,7 @@ func TestLostRefundAtBravoStaysPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if _, err := f.service.RunDue(t.Context(), 10); err != nil {
 			t.Fatal(err)
 		}

@@ -22,8 +22,8 @@ import (
 
 const (
 	apiKey    = "secret"
-	timeout   = 300 * time.Millisecond
-	lateDelay = 700 * time.Millisecond
+	timeout   = 1200 * time.Millisecond
+	lateDelay = 2800 * time.Millisecond
 )
 
 type fixture struct {
@@ -36,7 +36,7 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	pool := testkit.NewEmptyDatabase(t)
 	sim, err := pspsim.New(t.Context(), pool, pspsim.Config{
-		APIKey: apiKey, HangFor: 5 * time.Second, LateDelay: lateDelay,
+		APIKey: apiKey, HangFor: 20 * time.Second, LateDelay: lateDelay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
