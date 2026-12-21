@@ -80,6 +80,8 @@ jobs:
       - if: matrix.suite == 'e2e'
         run: make up
       - run: make ${{ matrix.suite }}
+      - if: matrix.suite == 'e2e'
+        run: make postman
       - if: failure()
         run: test -f chaos.log || docker compose logs > chaos.log
       - if: failure()
