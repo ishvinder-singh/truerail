@@ -1,7 +1,27 @@
+# Build and test output
 /bin/
 /coverage/
-.env
-.DS_Store
-chaos.log
-coverage.out
 /backups/
+coverage.out
+chaos.log
+*.test
+*.prof
+
+# Secrets
+.env
+.env.*
+
+# Editors and systems
+.DS_Store
+.idea/
+.vscode/
+
+# Not published yet: the spec, screenshots and measurements
+/SPEC.md
+/docs/screenshots/
+/results/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.mp4
