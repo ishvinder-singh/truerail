@@ -540,3 +540,34 @@ func TestCrashRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestContradictionIsRaisedOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	p := f.create(t, "tok_alpha_refund_timeout_done", payment.CaptureAutomatic)
+	if _, err := f.service.Refund(t.Context(), f.request(), p.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	var id uuid.UUID
+	if err := f.db.App.QueryRow(t.Context(), "SELECT id FROM provider_operations WHERE kind = 'refund'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	// An admin decides that the refund failed, but the provider made it.
+	if err := f.service.Settle(t.Context(), id, provider.Result{Outcome: provider.Rejected}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"e1", "e2"} {
+		if err := f.service.Notify(t.Context(), "alpha", provider.Notification{EventID: event, Reference: id}); err != nil {
+			t.Fatal(err)
+		}
+		f.settle(t)
+	}
+	var kind string
+	var count int
+	if err := f.db.App.QueryRow(t.Context(), "SELECT min(kind), count(*) FROM exceptions").Scan(&kind, &count); err != nil {
+		t.Fatal(err)
+	}
+	if kind != payment.ExceptionContradiction || count != 1 {
+		t.Errorf("%d exceptions of kind %s, want 1 contradiction", count, kind)
+	}
+}
