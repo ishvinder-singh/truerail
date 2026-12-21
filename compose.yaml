@@ -145,6 +145,11 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Without this, rate() misses the first burst of a new counter, such as the first errors.
+      - --enable-feature=created-timestamp-zero-ingestion
     volumes: ["./deploy/prometheus:/etc/prometheus:ro", "prometheus:/prometheus"]
     ports: ["127.0.0.1:9091:9090"]
 
