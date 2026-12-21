@@ -10,11 +10,13 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
 	"github.com/ishvinder-singh/truerail/internal/money"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
 	"github.com/ishvinder-singh/truerail/internal/provider"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 )
 
 // cancelAfterLookups is how many times a reference may be missing before it is
@@ -62,7 +64,9 @@ func (s *Service) execute(ctx context.Context, call dbgen.GetOperationCallRow) (
 	if call.TargetTransactionID != nil {
 		request.TargetTransactionID = *call.TargetTransactionID
 	}
+	started := time.Now()
 	result := p.Execute(ctx, request)
+	telemetry.ProviderRequests.WithLabelValues(op.Provider, op.Kind, string(result.Outcome)).Observe(time.Since(started).Seconds())
 	s.health.Report(ctx, op.Provider, result.Outcome != provider.Unknown && result.Outcome != provider.NotSent)
 	return result, nil
 }
@@ -229,7 +233,9 @@ func (s *Service) RunDue(ctx context.Context, batch int32) (int, error) {
 	return len(claimed), nil
 }
 
-func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsRow) error {
+func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsRow) (err error) {
+	ctx, span := telemetry.Start(ctx, "run operation", attribute.String("operation.id", claimed.ID.String()))
+	defer func() { telemetry.End(span, err) }()
 	call, err := dbgen.New(s.pool).GetOperationCall(ctx, claimed.ID)
 	if err != nil {
 		return fmt.Errorf("read operation: %w", err)

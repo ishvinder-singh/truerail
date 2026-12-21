@@ -109,6 +109,20 @@ func (t *Tracker) Available(ctx context.Context) func(string) bool {
 	}
 }
 
+// Levels returns 1 for a provider in normal use, 0.5 for one in a trial and 0 for one
+// that gets no new payments.
+func (t *Tracker) Levels(ctx context.Context) (map[string]float64, error) {
+	states, err := t.states(ctx)
+	if err != nil {
+		return nil, err
+	}
+	levels := make(map[string]float64, len(states))
+	for provider, state := range states {
+		levels[provider] = map[int]float64{closed: 1, trial: 0.5, open: 0}[state]
+	}
+	return levels, nil
+}
+
 func (t *Tracker) states(ctx context.Context) (map[string]int, error) {
 	pipe := t.client.Pipeline()
 	type pending struct{ open, trial *redis.IntCmd }

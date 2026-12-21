@@ -19,6 +19,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
 	"github.com/ishvinder-singh/truerail/internal/events"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 )
 
 const (
@@ -221,6 +222,7 @@ func (s *Service) deliver(ctx context.Context, d dbgen.ClaimWebhookDeliveriesRow
 			record.RetryInSeconds = s.config.RetryDelays[retry].Seconds()
 		}
 	}
+	telemetry.WebhookAttempts.WithLabelValues(record.Status).Inc()
 	if err := dbgen.New(s.pool).RecordWebhookAttempt(ctx, record); err != nil {
 		return fmt.Errorf("record webhook attempt: %w", err)
 	}

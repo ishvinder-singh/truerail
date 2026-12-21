@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -27,4 +29,20 @@ func Loop(ctx context.Context, log *slog.Logger, name string, interval time.Dura
 			timer.Reset(0)
 		}
 	}
+}
+
+// RunAll runs every task until ctx ends. If one fails, it stops the others.
+func RunAll(ctx context.Context, tasks ...func(context.Context) error) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	failures := make([]error, len(tasks))
+	var wg sync.WaitGroup
+	for i, task := range tasks {
+		wg.Go(func() {
+			failures[i] = task(ctx)
+			stop()
+		})
+	}
+	wg.Wait()
+	return errors.Join(failures...)
 }

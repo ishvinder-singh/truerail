@@ -1,0 +1,46 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: a ledger mismatch fires at once
+    interval: 1m
+    input_series:
+      - {series: 'truerail_ledger_healthy{service="worker"}', values: "1 1 0 0"}
+    alert_rule_test:
+      - {eval_time: 1m, alertname: LedgerMismatch}
+      - eval_time: 2m
+        alertname: LedgerMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "The ledger does not balance or a stored balance has drifted."}
+  - name: a missing ledger check fires after ten minutes
+    interval: 1m
+    alert_rule_test:
+      - {eval_time: 9m, alertname: LedgerCheckMissing}
+      - eval_time: 11m
+        alertname: LedgerCheckMissing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "No worker reports a ledger check."}
+  - name: server errors above one percent
+    interval: 1m
+    input_series:
+      - {series: 'truerail_http_request_duration_seconds_count{route="a",status="201"}', values: "0+90x20"}
+      - {series: 'truerail_http_request_duration_seconds_count{route="a",status="500"}', values: "0+10x20"}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: ServerErrors}
+      - eval_time: 10m
+        alertname: ServerErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "10% of API requests fail."}
+  - name: one worker with a closed circuit is enough
+    interval: 1m
+    input_series:
+      - {series: 'truerail_provider_available{provider="alpha",instance="a"}', values: "0x10"}
+      - {series: 'truerail_provider_available{provider="bravo",instance="a"}', values: "0.5x10"}
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ProviderUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning, provider: alpha}
+            exp_annotations: {summary: "alpha gets no new payments."}

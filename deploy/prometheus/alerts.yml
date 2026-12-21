@@ -1,0 +1,51 @@
+groups:
+  - name: money
+    rules:
+      - alert: LedgerMismatch
+        expr: min(truerail_ledger_healthy) == 0
+        labels: {severity: critical}
+        annotations: {summary: "The ledger does not balance or a stored balance has drifted."}
+      - alert: LedgerCheckMissing
+        expr: absent(truerail_ledger_healthy)
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "No worker reports a ledger check."}
+      - alert: ExceptionsWaiting
+        expr: sum(truerail_exceptions_open) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} exceptions wait for a decision."}
+  - name: service
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.service }} does not answer."}
+      - alert: ServerErrors
+        expr: >
+          sum(rate(truerail_http_request_duration_seconds_count{status=~"5.."}[5m]))
+          / sum(rate(truerail_http_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value | humanizePercentage }} of API requests fail."}
+      - alert: ProviderUnavailable
+        expr: max by (provider) (truerail_provider_available) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.provider }} gets no new payments."}
+      - alert: EventsDelayed
+        expr: max(truerail_outbox_oldest_seconds) > 60
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "The oldest unsent event is {{ $value | humanizeDuration }} old."}
+      - alert: ConsumerBehind
+        expr: max by (consumer) (truerail_consumer_lag) > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.consumer }} is {{ $value }} events behind."}
+      - alert: BacklogUnreadable
+        expr: max(truerail_backlog_scrape_errors) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The worker cannot read PostgreSQL, Kafka or Redis for its metrics."}

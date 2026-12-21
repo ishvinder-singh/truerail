@@ -82,6 +82,33 @@ func (b *Bus) CreateTopics(ctx context.Context) error {
 	return nil
 }
 
+// Lag returns how many events each consumer has not read yet.
+func (b *Bus) Lag(ctx context.Context, consumers ...string) (map[string]int64, error) {
+	client, err := b.client()
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	groups := make([]string, 0, len(consumers))
+	for _, name := range consumers {
+		groups = append(groups, b.group(name))
+	}
+	described, err := kadm.NewClient(client).Lag(ctx, groups...)
+	if err == nil {
+		err = described.Error()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read consumer lag: %w", err)
+	}
+	lags := make(map[string]int64, len(consumers))
+	for _, name := range consumers {
+		lags[name] = described[b.group(name)].Lag.Total()
+	}
+	return lags, nil
+}
+
+func (b *Bus) group(consumer string) string { return b.topic + "." + consumer }
+
 // Relay copies committed outbox rows to Kafka. Only one relay publishes at a time,
 // which keeps each payment's events in order.
 type Relay struct {

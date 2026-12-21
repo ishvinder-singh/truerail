@@ -7,13 +7,15 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/ishvinder-singh/truerail/internal/app"
 	"github.com/ishvinder-singh/truerail/internal/config"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
 	"github.com/ishvinder-singh/truerail/internal/pspsim"
 )
 
-func main() { app.Main(run) }
+func main() { app.Main("pspsim", run) }
 
 func run(ctx context.Context, log *slog.Logger) error {
 	var env config.Reader
@@ -40,6 +42,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	return app.Serve(ctx, &http.Server{
-		Addr: address, Handler: simulator.Handler(), ReadHeaderTimeout: 5 * time.Second,
+		Addr: address, Handler: otelhttp.NewHandler(simulator.Handler(), "provider"), ReadHeaderTimeout: 5 * time.Second,
 	}, log)
 }

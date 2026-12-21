@@ -309,3 +309,32 @@ func TestUnreadableMessages(t *testing.T) {
 		return replayed >= 3
 	})
 }
+
+func TestLagCountsUnreadEvents(t *testing.T) {
+	f := newFixture(t)
+	payment := testkit.NewPayment(t, f.pool, f.merchant)
+	for range 3 {
+		f.emit(t, payment, "payment.captured")
+	}
+	f.relay(t)
+	stop := f.consume(t, "reader", func(context.Context, pgx.Tx, events.Event) error { return nil })
+	lag := func() int64 {
+		lags, err := f.bus.Lag(t.Context(), "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lags["reader"]
+	}
+	testkit.Eventually(t, "the consumer read everything", func() bool {
+		var n int
+		if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM consumed_events").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 3 && lag() == 0
+	})
+	stop()
+	for range 4 {
+		f.emit(t, payment, "payment.captured")
+	}
+	testkit.Eventually(t, "4 events wait", func() bool { return lag() == 4 })
+}

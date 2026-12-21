@@ -22,19 +22,30 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/provider"
 	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
 const (
 	redisTimeout    = 100 * time.Millisecond
 	shutdownTimeout = 25 * time.Second
+	flushTimeout    = 2 * time.Second
+	headerTimeout   = 5 * time.Second
 )
 
 // Main runs a service until it fails or the process receives a stop signal.
-func Main(run func(ctx context.Context, log *slog.Logger) error) {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+func Main(service string, run func(ctx context.Context, log *slog.Logger) error) {
+	log := telemetry.NewLogger(os.Stdout)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, log)
+	flush, err := telemetry.SetupTracing(ctx, service, os.Getenv("OTLP_TRACES_URL"), log)
+	if err == nil {
+		err = run(ctx, log)
+		flushCtx, cancel := context.WithTimeout(context.Background(), flushTimeout)
+		if flushErr := flush(flushCtx); flushErr != nil {
+			log.Warn("traces not sent", "error", flushErr)
+		}
+		cancel()
+	}
 	stop()
 	if err != nil {
 		log.Error("stopped", "error", err)
@@ -60,12 +71,21 @@ func Serve(ctx context.Context, server *http.Server, log *slog.Logger) error {
 	return nil
 }
 
+// ServeOps offers metrics and a liveness check on an internal port.
+func ServeOps(ctx context.Context, address string, log *slog.Logger) error {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	return Serve(ctx, &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: headerTimeout}, log)
+}
+
 // Core is what both the API and the worker need to move payments forward.
 type Core struct {
 	Pool     *pgxpool.Pool
 	Redis    *redis.Client
 	Router   *routing.Router
 	Payments *payment.Service
+	Health   *health.Tracker
 	Webhooks *webhook.Service
 	Recon    *recon.Service
 }
@@ -116,6 +136,7 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 	client := NewRedis(redisAddress)
+	telemetry.RegisterPool(pool)
 	alpha.Timeout, bravo.Timeout = settings.SendTimeout, settings.SendTimeout
 	providers := []provider.Provider{provider.NewAlpha(alpha), provider.NewBravo(bravo, window)}
 	names := make([]string, 0, len(providers))
@@ -126,7 +147,7 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	tracker := health.NewTracker(client, names, health.DefaultConfig(), log)
 	payments := payment.NewService(pool, providers, router, tracker, settings, log)
 	return &Core{
-		Pool: pool, Redis: client, Router: router, Payments: payments,
+		Pool: pool, Redis: client, Router: router, Payments: payments, Health: tracker,
 		Recon:    recon.NewService(pool, payments, names, missingAfter, log),
 		Webhooks: webhook.NewService(pool, cipher, webhooks, log),
 	}, nil

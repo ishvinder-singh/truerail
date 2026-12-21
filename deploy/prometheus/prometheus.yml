@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: truerail
+    static_configs:
+      - targets: [api:9100]
+        labels: {service: api}
+      - targets: [worker:9100]
+        labels: {service: worker}

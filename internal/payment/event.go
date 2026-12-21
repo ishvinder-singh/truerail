@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 )
 
 const (
@@ -96,6 +97,7 @@ func emit(ctx context.Context, q *dbgen.Queries, eventType string, p dbgen.Payme
 	}
 	if err := q.InsertOutboxEvent(ctx, dbgen.InsertOutboxEventParams{
 		ID: event.ID, MerchantID: p.MerchantID, PaymentID: p.ID, Type: eventType, Payload: payload,
+		Traceparent: telemetry.Traceparent(ctx),
 	}); err != nil {
 		return fmt.Errorf("store event: %w", err)
 	}

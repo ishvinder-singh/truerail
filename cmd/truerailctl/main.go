@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/ishvinder-singh/truerail/internal/app"
@@ -24,11 +26,15 @@ const usage = `usage: truerailctl <command>
   topics                create the Kafka topics
   replay-dead-letters   send failed events back to every consumer
   admin-key             create an admin API key and print it
+  health <url>          fail unless the URL answers with a 2xx status
   seed                  create demo merchants with fixed keys, for development only`
 
-func main() { app.Main(run) }
+func main() { app.Main("truerailctl", run) }
 
 func run(ctx context.Context, log *slog.Logger) error {
+	if len(os.Args) == 3 && os.Args[1] == "health" {
+		return checkHealth(ctx, os.Args[2])
+	}
 	if len(os.Args) != 2 {
 		return errors.New(usage)
 	}
@@ -74,6 +80,25 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	return seed(ctx, merchants, log)
+}
+
+// checkHealth is for container health checks, since the image has no shell.
+func checkHealth(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) //nolint:gosec // The operator chooses the URL.
+	if err != nil {
+		return fmt.Errorf("build health request: %w", err)
+	}
+	response, err := http.DefaultClient.Do(request) //nolint:gosec // The operator chooses the URL.
+	if err != nil {
+		return fmt.Errorf("check health: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("check health: HTTP %d", response.StatusCode)
+	}
+	return nil
 }
 
 func runKafka(ctx context.Context, bus *events.Bus, log *slog.Logger) error {

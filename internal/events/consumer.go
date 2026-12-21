@@ -16,9 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
 	"github.com/ishvinder-singh/truerail/internal/postgres"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 )
 
 const (
@@ -33,6 +35,8 @@ type Event struct {
 	MerchantID uuid.UUID
 	Type       string
 	Payload    []byte
+
+	traceparent string
 }
 
 // Handler applies an event inside tx. The same transaction records that the event
@@ -50,7 +54,7 @@ type Consumer struct {
 
 func (b *Bus) NewConsumer(name string, pool *pgxpool.Pool, handler Handler, log *slog.Logger) (*Consumer, error) {
 	client, err := b.client(
-		kgo.ConsumerGroup(b.topic+"."+name),
+		kgo.ConsumerGroup(b.group(name)),
 		kgo.ConsumeTopics(b.topic),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
@@ -91,6 +95,9 @@ func (c *Consumer) consume(ctx context.Context, record *kgo.Record) {
 		c.deadLetter(ctx, record, err)
 		return
 	}
+	ctx, span := telemetry.Start(telemetry.Continue(ctx, event.traceparent), "consume "+event.Type,
+		attribute.String("consumer", c.name), attribute.String("event.id", event.ID.String()))
+	defer span.End()
 	failures := 0
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		err := c.handle(ctx, event)
@@ -110,21 +117,28 @@ func (c *Consumer) consume(ctx context.Context, record *kgo.Record) {
 }
 
 func (c *Consumer) handle(ctx context.Context, e Event) error {
-	return postgres.InTx(ctx, c.pool, func(tx pgx.Tx) error {
+	result := "handled"
+	err := postgres.InTx(ctx, c.pool, func(tx pgx.Tx) error {
 		inserted, err := dbgen.New(tx).InsertConsumedEvent(ctx, dbgen.InsertConsumedEventParams{Consumer: c.name, EventID: e.ID})
 		if err != nil {
 			return fmt.Errorf("record consumed event: %w", err)
 		}
 		if inserted == 0 {
+			result = "repeated"
 			return nil
 		}
 		return c.handler(ctx, tx, e)
 	})
+	if err == nil {
+		telemetry.EventsConsumed.WithLabelValues(c.name, result).Inc()
+	}
+	return err
 }
 
 func (c *Consumer) deadLetter(ctx context.Context, record *kgo.Record, cause error) {
 	c.log.ErrorContext(ctx, "event moved to the dead-letter topic",
 		"partition", record.Partition, "offset", record.Offset, "error", cause)
+	telemetry.EventsConsumed.WithLabelValues(c.name, "dead_letter").Inc()
 	dead := &kgo.Record{
 		Topic: c.bus.deadLetterTopic(), Key: record.Key, Value: record.Value,
 		Headers: append(slices.Clone(record.Headers),
@@ -156,7 +170,10 @@ func decode(record *kgo.Record) (Event, error) {
 	if err != nil {
 		return Event{}, fmt.Errorf("merchant id: %w", err)
 	}
-	return Event{ID: id, MerchantID: merchant, Type: headers[headerEventType], Payload: record.Value}, nil
+	return Event{
+		ID: id, MerchantID: merchant, Type: headers[headerEventType], Payload: record.Value,
+		traceparent: headers[headerTraceparent],
+	}, nil
 }
 
 // isTransient reports whether the database is at fault rather than the event.

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/swaggest/swgui/v5emb"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/trace"
 
 	openapi "github.com/ishvinder-singh/truerail/api"
 	"github.com/ishvinder-singh/truerail/internal/api"
@@ -20,6 +23,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/ratelimit"
 	"github.com/ishvinder-singh/truerail/internal/recon"
 	"github.com/ishvinder-singh/truerail/internal/routing"
+	"github.com/ishvinder-singh/truerail/internal/telemetry"
 	"github.com/ishvinder-singh/truerail/internal/webhook"
 )
 
@@ -64,7 +68,10 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("GET /docs/", v5emb.New("Truerail API", "/openapi.yaml", "/docs/"))
 	mux.Handle("GET /docs", http.RedirectHandler("/docs/", http.StatusMovedPermanently))
-	return s.observe(s.recover(limitBody(problemsForUnmatched(s, mux))))
+	return otelhttp.NewHandler(s.observe(s.recover(limitBody(problemsForUnmatched(s, mux)))), "request",
+		// Merchants cannot attach requests to a trace or turn tracing off.
+		otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }),
+		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" && r.URL.Path != "/readyz" }))
 }
 
 func limitBody(next http.Handler) http.Handler {
@@ -90,7 +97,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 
 type contextKey int
 
-const identityKey contextKey = iota
+const (
+	identityKey contextKey = iota
+	routeKey
+)
 
 func identityOf(ctx context.Context) merchant.Identity {
 	identity, _ := ctx.Value(identityKey).(merchant.Identity)
@@ -190,9 +200,13 @@ func (s *Server) observe(next http.Handler) http.Handler {
 		id := uuid.New().String()
 		w.Header().Set("X-Request-Id", id)
 		recorder := &statusRecorder{ResponseWriter: w}
-		next.ServeHTTP(recorder, r)
+		route := "unmatched"
+		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), routeKey, &route)))
+		took := time.Since(started)
+		trace.SpanFromContext(r.Context()).SetName(route)
+		telemetry.HTTPRequests.WithLabelValues(route, strconv.Itoa(recorder.status)).Observe(took.Seconds())
 		s.Log.InfoContext(r.Context(), "request", "id", id, "method", r.Method, "path", r.URL.Path,
-			"status", recorder.status, "duration_ms", time.Since(started).Milliseconds())
+			"status", recorder.status, "duration_ms", took.Milliseconds())
 	})
 }
 
@@ -210,6 +224,10 @@ func problemsForUnmatched(s *Server, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, pattern := mux.Handler(r)
 		if pattern != "" {
+			// An inner mux overwrites the route of the outer one.
+			if route, ok := r.Context().Value(routeKey).(*string); ok {
+				*route = pattern
+			}
 			mux.ServeHTTP(w, r)
 			return
 		}

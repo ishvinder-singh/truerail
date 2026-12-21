@@ -3,7 +3,7 @@ export GOBIN := $(CURDIR)/bin
 .PHONY: up down reset tools generate lint test
 
 up:
-	docker compose up --build --detach --wait --wait-timeout 120 api worker pspsim
+	docker compose up --build --detach --wait --wait-timeout 120 api worker pspsim prometheus grafana jaeger
 
 down:
 	docker compose down
