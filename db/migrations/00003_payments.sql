@@ -59,8 +59,6 @@ CREATE TABLE payments (
 );
 
 CREATE INDEX payments_merchant_idx ON payments (merchant_id, id DESC);
-CREATE INDEX payments_unfinished_idx ON payments (updated_at)
-    WHERE status IN ('processing', 'capture_pending', 'void_pending');
 CREATE INDEX payments_authorization_expiry_idx ON payments (authorization_expires_at)
     WHERE status = 'authorized';
 
@@ -107,21 +105,25 @@ CREATE TABLE provider_operations (
     decline_code            text,
     decline_is_final        boolean     NOT NULL DEFAULT false,
     error                   text,
-    resolve_attempts        integer     NOT NULL DEFAULT 0,
-    next_resolve_at         timestamptz,
+    -- When the latest request was sent. NULL proves that none was.
+    started_at              timestamptz,
+    -- When the worker must look at this row again. NULL when nothing is left to do.
+    next_run_at             timestamptz,
+    attempts                integer     NOT NULL DEFAULT 0,
+    follow_ups_left         integer     NOT NULL DEFAULT 0,
     needs_review            boolean     NOT NULL DEFAULT false,
     created_at              timestamptz NOT NULL DEFAULT now(),
     updated_at              timestamptz NOT NULL DEFAULT now(),
     CHECK ((kind = 'authorize') = (target_operation_id IS NULL)),
     CHECK ((kind = 'refund') = (refund_id IS NOT NULL)),
     CHECK (state <> 'orphaned' OR kind = 'authorize'),
-    CHECK (state NOT IN ('succeeded', 'orphaned') OR provider_transaction_id IS NOT NULL)
+    CHECK (state NOT IN ('succeeded', 'orphaned') OR provider_transaction_id IS NOT NULL),
+    CHECK (state NOT IN ('pending', 'unknown') OR next_run_at IS NOT NULL)
 );
 
 CREATE INDEX provider_operations_payment_idx ON provider_operations (payment_id, id);
-CREATE INDEX provider_operations_pending_idx ON provider_operations (created_at) WHERE state = 'pending';
-CREATE INDEX provider_operations_resolve_idx ON provider_operations (next_resolve_at)
-    WHERE next_resolve_at IS NOT NULL;
+CREATE INDEX provider_operations_due_idx ON provider_operations (next_run_at) WHERE next_run_at IS NOT NULL;
+CREATE INDEX provider_operations_review_idx ON provider_operations (created_at) WHERE needs_review;
 
 CREATE UNIQUE INDEX one_live_authorization_per_payment ON provider_operations (payment_id)
     WHERE kind = 'authorize' AND state IN ('pending', 'unknown', 'succeeded');

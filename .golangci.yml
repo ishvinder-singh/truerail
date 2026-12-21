@@ -47,6 +47,8 @@ linters:
     rules:
       - path: (_test\.go|internal/testkit/)
         linters: [gosec, noctx]
+      - path: internal/pspsim/
+        text: G404
 formatters:
   enable: [gofmt, goimports]
   settings:

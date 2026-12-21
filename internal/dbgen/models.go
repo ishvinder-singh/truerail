@@ -80,6 +80,18 @@ type MerchantCurrency struct {
 	NegativeBalanceLimit int64
 }
 
+type OutboxEvent struct {
+	ID          uuid.UUID
+	Sequence    *int64
+	MerchantID  uuid.UUID
+	PaymentID   uuid.UUID
+	Type        string
+	Payload     []byte
+	Traceparent string
+	CreatedAt   time.Time
+	PublishedAt *time.Time
+}
+
 type Payment struct {
 	ID                     uuid.UUID
 	MerchantID             uuid.UUID
@@ -129,8 +141,10 @@ type ProviderOperation struct {
 	DeclineCode           *string
 	DeclineIsFinal        bool
 	Error                 *string
-	ResolveAttempts       int32
-	NextResolveAt         *time.Time
+	StartedAt             *time.Time
+	NextRunAt             *time.Time
+	Attempts              int32
+	FollowUpsLeft         int32
 	NeedsReview           bool
 	CreatedAt             time.Time
 	UpdatedAt             time.Time

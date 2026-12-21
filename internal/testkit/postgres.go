@@ -79,6 +79,25 @@ func NewDatabase(t testing.TB) Database {
 	return Database{App: pool, AppURL: appURL, OwnerURL: withDatabase(t, templateURL, name, nil)}
 }
 
+// NewEmptyDatabase returns an owner connection to a database without tables.
+func NewEmptyDatabase(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	templateURL, err := startPostgres()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "empty_" + strings.ReplaceAll(uuid.New().String(), "-", "")
+	if err := execOnce(t.Context(), withDatabase(t, templateURL, "postgres", nil), "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := postgres.Open(t.Context(), withDatabase(t, templateURL, name, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
 func withDatabase(t testing.TB, rawURL, name string, user *url.Userinfo) string {
 	t.Helper()
 	u, err := url.Parse(rawURL)
