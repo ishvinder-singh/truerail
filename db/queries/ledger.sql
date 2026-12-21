@@ -55,3 +55,26 @@ LEFT JOIN LATERAL (
     WHERE e.account_id = a.id
 ) s ON true
 WHERE b.balance <> coalesce(s.balance, 0);
+
+-- name: ListMerchantBalances :many
+SELECT c.currency,
+       coalesce(max(b.balance) FILTER (WHERE a.kind = 'merchant_payable'), 0)::bigint AS available,
+       coalesce(max(b.balance) FILTER (WHERE a.kind = 'refund_reserve'), 0)::bigint AS refund_reserve
+FROM merchant_currencies c
+LEFT JOIN ledger_accounts a ON a.owner = c.merchant_id::text AND a.currency = c.currency
+LEFT JOIN ledger_balances b ON b.account_id = a.id
+WHERE c.merchant_id = @merchant_id
+GROUP BY c.currency
+ORDER BY c.currency;
+
+-- name: ListMerchantLedgerEntries :many
+SELECT e.id, e.transaction_id, a.kind AS account, e.side, e.amount, e.currency,
+       t.source_type, t.source_id, t.kind, t.created_at
+FROM ledger_entries e
+JOIN ledger_accounts a ON a.id = e.account_id
+JOIN ledger_transactions t ON t.id = e.transaction_id
+WHERE a.owner = @owner
+  AND a.kind IN ('merchant_payable', 'refund_reserve')
+  AND (sqlc.narg(before)::bigint IS NULL OR e.id < sqlc.narg(before))
+ORDER BY e.id DESC
+LIMIT @page_size;

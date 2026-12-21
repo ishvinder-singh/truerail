@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	codeUniqueViolation      = "23505"
+	codeForeignKeyViolation  = "23503"
 	codeSerializationFailure = "40001"
 	codeDeadlockDetected     = "40P01"
 
@@ -76,12 +76,12 @@ func InTx(ctx context.Context, conn Beginner, fn func(tx pgx.Tx) error) error {
 }
 
 func isRetryable(err error) bool {
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && (pgErr.Code == codeSerializationFailure || pgErr.Code == codeDeadlockDetected)
+	return hasCode(err, codeSerializationFailure) || hasCode(err, codeDeadlockDetected)
 }
 
-// IsUniqueViolation reports whether err came from the named unique index or constraint.
-func IsUniqueViolation(err error, constraint string) bool {
+func IsForeignKeyViolation(err error) bool { return hasCode(err, codeForeignKeyViolation) }
+
+func hasCode(err error, code string) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == codeUniqueViolation && pgErr.ConstraintName == constraint
+	return ok && pgErr.Code == code
 }

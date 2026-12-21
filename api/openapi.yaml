@@ -1,0 +1,596 @@
+openapi: 3.1.0
+info:
+  title: Truerail API
+  version: "1.0"
+  description: |
+    Payment orchestration with a double-entry ledger.
+
+    Amounts are integers in the currency's minor unit: 1000 is EUR 10.00 or JPY 1000.
+
+    Every POST that creates or moves money needs an `Idempotency-Key` header. Sending the
+    same request with the same key returns the first response and has no further effect.
+servers:
+  - url: /
+security:
+  - apiKey: []
+tags:
+  - name: Payments
+  - name: Refunds
+  - name: Money
+  - name: Admin
+paths:
+  /v1/payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Create a payment
+      description: |
+        Returns 201 for every created payment, including declined ones. Read `status` for the result.
+        `processing` means that the provider's answer is unknown. Truerail resolves it in the background.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreatePayment"}
+      responses:
+        "201":
+          description: The payment
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        default: {$ref: "#/components/responses/Problem"}
+    get:
+      tags: [Payments]
+      operationId: listPayments
+      summary: List payments, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - name: status
+          in: query
+          schema: {$ref: "#/components/schemas/PaymentStatus"}
+      responses:
+        "200":
+          description: One page of payments
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PaymentList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/payments/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      summary: Get a payment
+      responses:
+        "200":
+          description: The payment
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/payments/{id}/timeline:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Payments]
+      operationId: getPaymentTimeline
+      summary: Show every status change, provider call and refund of a payment
+      responses:
+        "200":
+          description: The payment's history
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Timeline"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/payments/{id}/capture:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Payments]
+      operationId: capturePayment
+      summary: Capture an authorized payment once, in full or in part
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AmountRequest"}
+      responses:
+        "200":
+          description: The payment
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/payments/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Payments]
+      operationId: cancelPayment
+      summary: Cancel a payment that has not been captured
+      description: A payment in `processing` is cancelled as soon as the provider's answer is known.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The payment
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/payments/{id}/refunds:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Refunds]
+      operationId: createRefund
+      summary: Refund a captured payment, in full or in part
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AmountRequest"}
+      responses:
+        "201":
+          description: The refund
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Refund"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/refunds/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Refunds]
+      operationId: getRefund
+      summary: Get a refund
+      responses:
+        "200":
+          description: The refund
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Refund"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/balances:
+    get:
+      tags: [Money]
+      operationId: getBalances
+      summary: Show the merchant's balance in each currency
+      responses:
+        "200":
+          description: Balances
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BalanceList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/ledger/entries:
+    get:
+      tags: [Money]
+      operationId: listLedgerEntries
+      summary: List entries on the merchant's ledger accounts, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - name: starting_after
+          in: query
+          description: The `id` of the last entry on the previous page
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        "200":
+          description: One page of entries
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LedgerEntryList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/merchants:
+    post:
+      tags: [Admin]
+      operationId: createMerchant
+      summary: Create a merchant with its currencies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateMerchant"}
+      responses:
+        "201":
+          description: The merchant
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Merchant"}
+        default: {$ref: "#/components/responses/Problem"}
+    get:
+      tags: [Admin]
+      operationId: listMerchants
+      summary: List merchants
+      responses:
+        "200":
+          description: Every merchant
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MerchantList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/merchants/{id}/api-keys:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Admin]
+      operationId: createApiKey
+      summary: Create an API key for a merchant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateApiKey"}
+      responses:
+        "201":
+          description: The key. `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiKey"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/api-keys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    delete:
+      tags: [Admin]
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      responses:
+        "204": {description: Revoked}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/merchants/{id}/routing-rules:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Admin]
+      operationId: getRoutingRules
+      summary: Get a merchant's routing rules
+      responses:
+        "200":
+          description: Rules in the order they are tried
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoutingRules"}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [Admin]
+      operationId: replaceRoutingRules
+      summary: Replace a merchant's routing rules
+      description: The first rule that matches a payment decides the providers. Without a match, the default order applies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoutingRules"}
+      responses:
+        "200":
+          description: The new rules
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoutingRules"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/admin/ledger/integrity:
+    get:
+      tags: [Admin]
+      operationId: checkLedgerIntegrity
+      summary: Recompute the ledger and report any mismatch
+      responses:
+        "200":
+          description: The result
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LedgerIntegrity"}
+        default: {$ref: "#/components/responses/Problem"}
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: A merchant key for `/v1`, an admin key for `/v1/admin`.
+  headers:
+    IdempotencyReplayed:
+      description: Present and `true` when the response repeats an earlier one
+      schema: {type: string, enum: ["true"]}
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique string of up to 255 characters, such as a UUID. Quotes around it are optional.
+      schema: {type: string, minLength: 1, maxLength: 257}
+      example: 8e03978e-40d5-43e8-bc93-6894a57f9324
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, format: int32, minimum: 1, maximum: 100, default: 20}
+    StartingAfter:
+      name: starting_after
+      in: query
+      description: The `id` of the last item on the previous page
+      schema: {type: string, format: uuid}
+  responses:
+    Problem:
+      description: An error, in RFC 9457 format
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+  schemas:
+    Currency:
+      type: string
+      enum: [EUR, USD, JPY]
+    PaymentStatus:
+      type: string
+      enum: [processing, authorized, capture_pending, captured, void_pending, cancelled, failed]
+    CaptureMethod:
+      type: string
+      enum: [automatic, manual]
+    CreatePayment:
+      type: object
+      additionalProperties: false
+      required: [amount, currency, payment_token]
+      properties:
+        amount: {type: integer, format: int64, minimum: 1, maximum: 99999999, examples: [10000]}
+        currency: {$ref: "#/components/schemas/Currency"}
+        payment_token:
+          type: string
+          pattern: "^tok_[a-z0-9_]{1,100}$"
+          description: |
+            Stands for the customer's card. `tok_ok` always succeeds.
+            `tok_<provider>_<operation>_<fault>` triggers a fault in the simulator, for example
+            `tok_alpha_authorize_timeout_done`.
+          examples: [tok_ok]
+        capture_method:
+          $ref: "#/components/schemas/CaptureMethod"
+          description: Defaults to `automatic`
+        reference: {type: string, minLength: 1, maxLength: 255, description: Your own order number}
+        metadata:
+          type: object
+          maxProperties: 20
+          additionalProperties: {type: string, maxLength: 500}
+    AmountRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 99999999
+          description: Defaults to everything that is left
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, status, amount, currency, amount_captured, amount_refund_pending, amount_refunded, fee, capture_method, provider, failure_code, reference, metadata, version, expires_at, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/PaymentStatus"}
+        amount: {type: integer, format: int64}
+        currency: {$ref: "#/components/schemas/Currency"}
+        amount_captured: {type: integer, format: int64}
+        amount_refund_pending: {type: integer, format: int64}
+        amount_refunded: {type: integer, format: int64}
+        fee: {type: integer, format: int64, description: What Truerail charges the merchant}
+        capture_method: {$ref: "#/components/schemas/CaptureMethod"}
+        provider: {type: [string, "null"], description: The provider that approved the payment}
+        failure_code: {type: [string, "null"]}
+        reference: {type: [string, "null"]}
+        metadata: {type: object, additionalProperties: {type: string}}
+        version: {type: integer, format: int64, description: Increases with every change}
+        expires_at: {type: string, format: date-time, description: No further provider is tried after this time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    PaymentList:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Payment"}}
+        has_more: {type: boolean}
+    Refund:
+      type: object
+      additionalProperties: false
+      required: [id, payment_id, status, amount, currency, failure_code, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        payment_id: {type: string, format: uuid}
+        status: {type: string, enum: [pending, succeeded, failed]}
+        amount: {type: integer, format: int64}
+        currency: {$ref: "#/components/schemas/Currency"}
+        failure_code: {type: [string, "null"]}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    Timeline:
+      type: object
+      additionalProperties: false
+      required: [transitions, operations, refunds]
+      properties:
+        transitions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, reason, at]
+            properties:
+              from: {type: [string, "null"]}
+              to: {$ref: "#/components/schemas/PaymentStatus"}
+              reason: {type: string}
+              at: {type: string, format: date-time}
+        operations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind, provider, state, amount, attempts, provider_transaction_id, decline_code, error, needs_review, created_at, updated_at]
+            properties:
+              id: {type: string, format: uuid, description: The reference sent to the provider}
+              kind: {type: string, enum: [authorize, capture, void, refund]}
+              provider: {type: string}
+              state: {type: string, enum: [pending, succeeded, declined, failed, unknown, orphaned]}
+              amount: {type: integer, format: int64}
+              attempts: {type: integer, format: int32}
+              provider_transaction_id: {type: [string, "null"]}
+              decline_code: {type: [string, "null"]}
+              error: {type: [string, "null"]}
+              needs_review: {type: boolean}
+              created_at: {type: string, format: date-time}
+              updated_at: {type: string, format: date-time}
+        refunds: {type: array, items: {$ref: "#/components/schemas/Refund"}}
+    BalanceList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [currency, available, refund_reserve]
+            properties:
+              currency: {$ref: "#/components/schemas/Currency"}
+              available: {type: integer, format: int64, description: What Truerail owes the merchant. Negative after refunds that exceed it.}
+              refund_reserve: {type: integer, format: int64, description: Money held for refunds that are still pending}
+    LedgerEntryList:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, transaction_id, account, side, amount, currency, source_type, source_id, kind, created_at]
+            properties:
+              id: {type: integer, format: int64}
+              transaction_id: {type: string, format: uuid}
+              account: {type: string, enum: [merchant_payable, refund_reserve]}
+              side: {type: string, enum: [debit, credit]}
+              amount: {type: integer, format: int64}
+              currency: {$ref: "#/components/schemas/Currency"}
+              source_type: {type: string}
+              source_id: {type: string, format: uuid}
+              kind: {type: string}
+              created_at: {type: string, format: date-time}
+        has_more: {type: boolean}
+    MerchantCurrency:
+      type: object
+      additionalProperties: false
+      required: [currency, fee_bps, fee_fixed, negative_balance_limit]
+      properties:
+        currency: {$ref: "#/components/schemas/Currency"}
+        fee_bps: {type: integer, format: int64, minimum: 0, maximum: 10000, examples: [270]}
+        fee_fixed: {type: integer, format: int64, minimum: 0, maximum: 99999999, examples: [30]}
+        negative_balance_limit: {type: integer, format: int64, minimum: 0, maximum: 99999999, examples: [100000]}
+    CreateMerchant:
+      type: object
+      additionalProperties: false
+      required: [name, currencies]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        currencies: {type: array, minItems: 1, maxItems: 3, items: {$ref: "#/components/schemas/MerchantCurrency"}}
+    Merchant:
+      type: object
+      additionalProperties: false
+      required: [id, name, status, currencies, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        status: {type: string, enum: [active, suspended]}
+        currencies: {type: array, items: {$ref: "#/components/schemas/MerchantCurrency"}}
+        created_at: {type: string, format: date-time}
+    MerchantList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Merchant"}}
+    CreateApiKey:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: {type: string, minLength: 1, maxLength: 100}
+    ApiKey:
+      type: object
+      additionalProperties: false
+      required: [id, secret, label, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        secret: {type: string}
+        label: {type: string}
+        created_at: {type: string, format: date-time}
+    RoutingRule:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        currency: {$ref: "#/components/schemas/Currency"}
+        min_amount: {type: integer, format: int64, minimum: 1, maximum: 99999999}
+        max_amount: {type: integer, format: int64, minimum: 1, maximum: 99999999}
+        providers: {type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: {type: string}, examples: [[alpha, bravo]]}
+    RoutingRules:
+      type: object
+      additionalProperties: false
+      required: [rules]
+      properties:
+        rules: {type: array, maxItems: 50, items: {$ref: "#/components/schemas/RoutingRule"}}
+    LedgerIntegrity:
+      type: object
+      additionalProperties: false
+      required: [ok, imbalances, drift]
+      properties:
+        ok: {type: boolean}
+        imbalances:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [currency, difference]
+            properties:
+              currency: {$ref: "#/components/schemas/Currency"}
+              difference: {type: integer, format: int64}
+        drift:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [account, owner, currency, stored, computed]
+            properties:
+              account: {type: string}
+              owner: {type: string}
+              currency: {$ref: "#/components/schemas/Currency"}
+              stored: {type: integer, format: int64}
+              computed: {type: integer, format: int64}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code]
+      properties:
+        type: {type: string, examples: ["about:blank"]}
+        title: {type: string}
+        status: {type: integer, format: int32}
+        code:
+          type: string
+          description: Stable. Use this in client code.
+          examples: [invalid_request]
+        detail: {type: string}

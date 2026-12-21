@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"flag"
 	"slices"
 	"testing"
 	"time"
@@ -95,7 +96,8 @@ func TestDecide(t *testing.T) {
 		wantStatus string
 		wantCode   string
 		// wantStarts lists "kind provider" for each new call.
-		wantStarts []string
+		wantStarts   []string
+		wantOrphaned int
 	}{
 		{name: "first attempt", wantStatus: StatusProcessing, wantStarts: []string{"authorize alpha"}},
 		{name: "first provider down", available: only("bravo"), wantStatus: StatusProcessing, wantStarts: []string{"authorize bravo"}},
@@ -117,7 +119,7 @@ func TestDecide(t *testing.T) {
 		{name: "approved after cancel", cancel: true, operations: []dbgen.ProviderOperation{approved}, wantStatus: StatusVoidPending, wantStarts: []string{"void alpha"}},
 		{name: "capture open", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateUnknown)}, wantStatus: StatusCapturePending},
 		{name: "capture done", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateSucceeded)}, wantStatus: StatusCaptured},
-		{name: "capture rejected releases the hold", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateFailed)}, wantStatus: StatusFailed, wantCode: failureCaptureRejected, wantStarts: []string{"void alpha"}},
+		{name: "capture rejected releases the hold", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateFailed)}, wantStatus: StatusFailed, wantCode: failureCaptureRejected, wantStarts: []string{"void alpha"}, wantOrphaned: 1},
 		{name: "void open", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateUnknown)}, wantStatus: StatusVoidPending},
 		{name: "void done", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateSucceeded)}, wantStatus: StatusCancelled},
 		{name: "orphan beside a captured payment", status: StatusCaptured, operations: []dbgen.ProviderOperation{orphaned, approved}, wantStatus: StatusCaptured, wantStarts: []string{"void bravo"}},
@@ -156,6 +158,9 @@ func TestDecide(t *testing.T) {
 			if !slices.Equal(starts, tt.wantStarts) {
 				t.Errorf("starts = %q, want %q", starts, tt.wantStarts)
 			}
+			if len(d.orphaned) != tt.wantOrphaned {
+				t.Errorf("%d authorizations orphaned, want %d", len(d.orphaned), tt.wantOrphaned)
+			}
 		})
 	}
 }
@@ -163,6 +168,10 @@ func TestDecide(t *testing.T) {
 // Whatever a provider answers, in whatever order, an unfinished payment always has
 // exactly one open call, and a second authorization never starts beside a live one.
 func TestDecideNeverStrandsAPayment(t *testing.T) {
+	// The default of 100 runs misses rejected captures too often.
+	if err := flag.Set("rapid.checks", "5000"); err != nil {
+		t.Fatal(err)
+	}
 	outcomes := []provider.Outcome{provider.Approved, provider.Declined, provider.Rejected, provider.NotSent, provider.Unknown}
 	rapid.Check(t, func(t *rapid.T) {
 		p := dbgen.Payment{ID: uuid.New(), Amount: 100, Status: StatusProcessing, Route: []string{"alpha", "bravo"}}
@@ -214,7 +223,7 @@ func TestDecideNeverStrandsAPayment(t *testing.T) {
 
 		advance()
 		check()
-		for range rapid.IntRange(1, 15).Draw(t, "steps") {
+		for range rapid.IntRange(1, 20).Draw(t, "steps") {
 			if p.Status == StatusProcessing && rapid.IntRange(0, 9).Draw(t, "cancel") == 0 {
 				p.CancelRequestedAt = new(time.Now())
 			}

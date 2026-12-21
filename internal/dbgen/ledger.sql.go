@@ -7,6 +7,7 @@ package dbgen
 
 import (
 	"context"
+	"time"
 
 	"uuid"
 )
@@ -184,6 +185,107 @@ func (q *Queries) ListLedgerImbalances(ctx context.Context) ([]ListLedgerImbalan
 	for rows.Next() {
 		var i ListLedgerImbalancesRow
 		if err := rows.Scan(&i.Currency, &i.Difference); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMerchantBalances = `-- name: ListMerchantBalances :many
+SELECT c.currency,
+       coalesce(max(b.balance) FILTER (WHERE a.kind = 'merchant_payable'), 0)::bigint AS available,
+       coalesce(max(b.balance) FILTER (WHERE a.kind = 'refund_reserve'), 0)::bigint AS refund_reserve
+FROM merchant_currencies c
+LEFT JOIN ledger_accounts a ON a.owner = c.merchant_id::text AND a.currency = c.currency
+LEFT JOIN ledger_balances b ON b.account_id = a.id
+WHERE c.merchant_id = $1
+GROUP BY c.currency
+ORDER BY c.currency
+`
+
+type ListMerchantBalancesRow struct {
+	Currency      string
+	Available     int64
+	RefundReserve int64
+}
+
+func (q *Queries) ListMerchantBalances(ctx context.Context, merchantID uuid.UUID) ([]ListMerchantBalancesRow, error) {
+	rows, err := q.db.Query(ctx, listMerchantBalances, merchantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMerchantBalancesRow{}
+	for rows.Next() {
+		var i ListMerchantBalancesRow
+		if err := rows.Scan(&i.Currency, &i.Available, &i.RefundReserve); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMerchantLedgerEntries = `-- name: ListMerchantLedgerEntries :many
+SELECT e.id, e.transaction_id, a.kind AS account, e.side, e.amount, e.currency,
+       t.source_type, t.source_id, t.kind, t.created_at
+FROM ledger_entries e
+JOIN ledger_accounts a ON a.id = e.account_id
+JOIN ledger_transactions t ON t.id = e.transaction_id
+WHERE a.owner = $1
+  AND a.kind IN ('merchant_payable', 'refund_reserve')
+  AND ($2::bigint IS NULL OR e.id < $2)
+ORDER BY e.id DESC
+LIMIT $3
+`
+
+type ListMerchantLedgerEntriesParams struct {
+	Owner    string
+	Before   *int64
+	PageSize int32
+}
+
+type ListMerchantLedgerEntriesRow struct {
+	ID            int64
+	TransactionID uuid.UUID
+	Account       string
+	Side          string
+	Amount        int64
+	Currency      string
+	SourceType    string
+	SourceID      uuid.UUID
+	Kind          string
+	CreatedAt     time.Time
+}
+
+func (q *Queries) ListMerchantLedgerEntries(ctx context.Context, arg ListMerchantLedgerEntriesParams) ([]ListMerchantLedgerEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listMerchantLedgerEntries, arg.Owner, arg.Before, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMerchantLedgerEntriesRow{}
+	for rows.Next() {
+		var i ListMerchantLedgerEntriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TransactionID,
+			&i.Account,
+			&i.Side,
+			&i.Amount,
+			&i.Currency,
+			&i.SourceType,
+			&i.SourceID,
+			&i.Kind,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

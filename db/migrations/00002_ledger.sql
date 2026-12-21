@@ -13,6 +13,8 @@ CREATE TABLE ledger_accounts (
     UNIQUE (id, currency)
 );
 
+CREATE INDEX ledger_accounts_owner_idx ON ledger_accounts (owner);
+
 CREATE TABLE ledger_transactions (
     id           uuid PRIMARY KEY,
     source_type  text        NOT NULL,

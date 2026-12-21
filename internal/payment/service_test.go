@@ -66,6 +66,11 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureWithDelay(t, lateDelay)
+}
+
+func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
+	t.Helper()
 	f := &fixture{db: testkit.NewDatabase(t), simulator: testkit.NewEmptyDatabase(t), merchant: uuid.New()}
 	var err error
 	f.sim, err = pspsim.New(t.Context(), f.simulator, pspsim.Config{APIKey: "secret", HangFor: 5 * time.Second, LateDelay: lateDelay}, quiet)
@@ -218,6 +223,17 @@ func TestCreate(t *testing.T) {
 			f.checkBooks(t)
 		})
 	}
+}
+
+// An approval that arrives inside bravo's acceptance window must be kept, even though
+// earlier lookups found nothing.
+func TestApprovalInsideAcceptanceWindow(t *testing.T) {
+	f := newFixtureWithDelay(t, 400*time.Millisecond)
+	p := f.create(t, "tok_bravo_authorize_late", payment.CaptureAutomatic)
+	wantPayment(t, p, payment.StatusProcessing, "", "")
+	f.settle(t)
+	wantPayment(t, f.get(t, p.ID), payment.StatusCaptured, "bravo", "")
+	f.checkBooks(t)
 }
 
 func TestManualCaptureAndCancel(t *testing.T) {
