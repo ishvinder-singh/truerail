@@ -61,10 +61,12 @@ This token makes `alpha` charge the card and then hang. After 8 seconds you get 
 
 | Address | What |
 |---|---|
-| [localhost:8080/docs](http://localhost:8080/docs/) | API reference with a "Try it out" button |
+| [localhost:8080/docs](http://localhost:8080/docs/) | Swagger UI for the [OpenAPI specification](api/openapi.yaml) |
 | [localhost:3000](http://localhost:3000) | Grafana dashboard |
 | [localhost:16686](http://localhost:16686) | Jaeger. One trace covers the API, the provider, Kafka and the worker |
 | `postgres://truerail:truerail@localhost:5432/truerail` | The database. [docs/queries.sql](docs/queries.sql) shows what a payment stored |
+
+To send requests from Swagger UI, click **Authorize** and paste `tr_00000000000000000000000000000002_demo-books` for the merchant endpoints or `tr_00000000000000000000000000000001_demo-admin` for `/v1/admin`.
 
 [docs/QA.md](docs/QA.md) breaks the system by hand, step by step. The [Postman collection](postman/truerail.postman_collection.json) has 49 requests with checks.
 
