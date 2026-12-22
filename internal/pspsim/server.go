@@ -31,8 +31,8 @@ type Server struct {
 	config Config
 	engine *engine
 	log    *slog.Logger
-	// background counts late operations and notifications.
-	background sync.WaitGroup
+	// background runs late operations and notifications.
+	background *tasks
 
 	mu        sync.Mutex
 	faultRate float64
@@ -43,11 +43,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, log *slog.Logge
 	if err != nil {
 		return nil, err
 	}
-	return &Server{config: config, engine: engine, log: log}, nil
+	return &Server{config: config, engine: engine, log: log, background: newTasks()}, nil
 }
 
 // Wait blocks until every late operation and notification is done.
-func (s *Server) Wait() { s.background.Wait() }
+func (s *Server) Wait() { s.background.wait() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -142,7 +142,7 @@ func (s *Server) handle(w http.ResponseWriter, httpRequest *http.Request, r requ
 		s.write(w, http.StatusUnprocessableEntity, map[string]string{"error": "rejected"})
 		return
 	case faultLate:
-		s.background.Go(func() {
+		s.background.start(func() {
 			time.Sleep(s.config.LateDelay)
 			_, err := s.engine.execute(ctx, r, "")
 			switch {
@@ -168,7 +168,7 @@ func (s *Server) handle(w http.ResponseWriter, httpRequest *http.Request, r requ
 		s.fail(w, err)
 		return
 	}
-	s.background.Go(func() { s.notify(ctx, r) })
+	s.background.start(func() { s.notify(ctx, r) })
 	switch f {
 	case faultTimeoutDone:
 		s.hang(httpRequest)
