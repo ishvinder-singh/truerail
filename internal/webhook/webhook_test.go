@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -69,6 +71,7 @@ func (r *receiver) all() []received {
 
 type fixture struct {
 	pool     *pgxpool.Pool
+	ownerURL string
 	faults   *testkit.Faults
 	service  *webhook.Service
 	merchant uuid.UUID
@@ -90,7 +93,7 @@ func newFixture(t *testing.T, change func(*webhook.Config)) *fixture {
 		t.Fatal(err)
 	}
 	return &fixture{
-		pool: pool, faults: db.Faults, merchant: testkit.NewMerchant(t, pool),
+		pool: pool, ownerURL: db.OwnerURL, faults: db.Faults, merchant: testkit.NewMerchant(t, pool),
 		service: webhook.NewService(pool, cipher, config, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
 }
@@ -124,7 +127,7 @@ func (f *fixture) send(t *testing.T, want int) {
 
 func (f *fixture) deliveries(t *testing.T) []dbgen.WebhookDelivery {
 	t.Helper()
-	deliveries, err := f.service.Deliveries(t.Context(), f.merchant, nil, 100)
+	deliveries, err := f.service.Deliveries(t.Context(), f.merchant, nil, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +217,13 @@ func TestRetryWaits(t *testing.T) {
 	}
 }
 
+func TestOneMerchantCannotTakeAllPlaces(t *testing.T) {
+	const endpoints = 10
+	if n := endpoints * webhook.DefaultConfig().EndpointLimit; n >= webhook.Workers {
+		t.Errorf("the endpoints of one merchant can take %d of %d places", n, webhook.Workers)
+	}
+}
+
 func TestDefaultScheduleHasEightAttempts(t *testing.T) {
 	if n := len(webhook.DefaultConfig().RetryDelays); n != 7 {
 		t.Errorf("%d delays, want 7", n)
@@ -274,72 +284,196 @@ func TestPrivateAddressesAreBlocked(t *testing.T) {
 
 func TestDeliveryIsClaimedOnce(t *testing.T) {
 	f := newFixture(t, nil)
-	target := newReceiver(t)
-	f.create(t, target.URL)
-	for range 40 {
+	f.create(t, "http://localhost/")
+	const deliveries = 500
+	for range deliveries {
 		f.fanOut(t, uuid.NewV7())
 	}
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			for {
-				n, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 5))
+	var claimed atomic.Int64
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			for claimed.Load() < deliveries {
+				rows, err := dbgen.New(f.pool).ClaimWebhookDeliveries(t.Context(), dbgen.ClaimWebhookDeliveriesParams{
+					BatchSize: 5, LeaseSeconds: 60, EndpointLimit: 5,
+				})
 				if err != nil {
 					t.Error(err)
-				}
-				if n == 0 || err != nil {
 					return
 				}
+				claimed.Add(int64(len(rows)))
 			}
 		})
 	}
-	wg.Wait()
-	if n := len(target.all()); n != 40 {
-		t.Errorf("40 deliveries caused %d requests", n)
+	workers.Wait()
+	for _, d := range f.deliveries(t) {
+		if d.Attempts != 1 {
+			t.Errorf("delivery %s was claimed %d times", d.ID, d.Attempts)
+		}
 	}
 }
 
-func TestHangingEndpointDoesNotDelayOthers(t *testing.T) {
-	f := newFixture(t, nil)
-	hanging := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		// The server notices that the client left only after it has read the body.
-		_, _ = io.Copy(io.Discard, r.Body)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(hanging.Close)
-	healthy := newReceiver(t)
-	f.create(t, hanging.URL)
-	for range 40 {
+// One merchant has as many endpoints as it may have, and all of them hang.
+func TestHangingEndpointsDoNotDelayOthers(t *testing.T) {
+	const places = 50
+	f := newFixture(t, func(c *webhook.Config) { c.EndpointLimit = 4 })
+	var hanging []*httptest.Server
+	for range 10 {
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			// The server notices that the client left only after it has read the body.
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}))
+		t.Cleanup(server.Close)
+		hanging = append(hanging, server)
+		f.create(t, server.URL)
+	}
+	slow := f.merchant
+	for range 10 {
 		f.fanOut(t, uuid.New())
 	}
-	if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_endpoints SET enabled = false"); err != nil {
-		t.Fatal(err)
-	}
+	healthy := newReceiver(t)
+	f.merchant = testkit.NewMerchant(t, f.pool)
 	f.create(t, healthy.URL)
 	for range 200 {
 		f.fanOut(t, uuid.New())
-	}
-	if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_endpoints SET enabled = true"); err != nil {
-		t.Fatal(err)
 	}
 
 	ctx, stop := context.WithCancel(t.Context())
 	var worker sync.WaitGroup
 	defer func() {
 		stop()
-		hanging.CloseClientConnections()
+		for _, server := range hanging {
+			server.CloseClientConnections()
+		}
 		worker.Wait()
 	}()
 	started := time.Now()
 	worker.Go(func() {
-		app.Work(ctx, slog.New(slog.DiscardHandler), "webhooks", 50, 20*time.Millisecond, f.service.ClaimDue)
+		app.Work(ctx, slog.New(slog.DiscardHandler), "webhooks", places, time.Minute, f.service.ClaimDue)
 	})
-	for len(healthy.all()) < 200 && time.Since(started) < 30*time.Second {
+	for len(healthy.all()) < 200 && time.Since(started) < 10*time.Second {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// The hanging requests end after 5 seconds.
 	if took := time.Since(started); took > 3*time.Second {
-		t.Errorf("200 deliveries took %v while another endpoint hung", took)
+		t.Errorf("%d of 200 deliveries took %v while other endpoints hung", len(healthy.all()), took)
+	}
+	var attempted int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM webhook_deliveries WHERE merchant_id = $1 AND attempts > 0", slow).Scan(&attempted); err != nil {
+		t.Fatal(err)
+	}
+	if attempted != 40 {
+		t.Errorf("%d requests to hanging endpoints started, want 4 for each of the 10", attempted)
+	}
+}
+
+func TestLeastBusyEndpointComesFirst(t *testing.T) {
+	f := newFixture(t, nil)
+	for range 2 {
+		f.create(t, "http://localhost/")
+	}
+	// Both queues have three deliveries, and all of the first queue are older.
+	if _, err := f.pool.Exec(t.Context(), `
+		INSERT INTO webhook_deliveries (endpoint_id, merchant_id, event_id, event_type, payload, next_attempt_at)
+		SELECT e.id, e.merchant_id, uuidv7(), e.queue || '-' || place, '', now() - make_interval(hours => 10 - 3 * e.queue::integer - place)
+		FROM (SELECT *, row_number() OVER (ORDER BY id) AS queue FROM webhook_endpoints) e, generate_series(3, 1, -1) place`); err != nil {
+		t.Fatal(err)
+	}
+	// The jobs never run, so each claimed delivery stays in progress.
+	for _, step := range []struct {
+		limit int32
+		want  []string
+	}{
+		{1, []string{"1-1"}},
+		{2, []string{"1-1", "1-2", "2-1"}},
+		{1, []string{"1-1", "1-2", "2-1", "2-2"}},
+	} {
+		if _, err := f.service.ClaimDue(t.Context(), step.limit); err != nil {
+			t.Fatal(err)
+		}
+		var claimed []string
+		for _, d := range f.deliveries(t) {
+			if d.Attempts > 0 {
+				claimed = append(claimed, d.EventType)
+			}
+		}
+		slices.Sort(claimed)
+		if !slices.Equal(claimed, step.want) {
+			t.Errorf("claimed %v, want %v", claimed, step.want)
+		}
+	}
+}
+
+// A merchant can replay a delivery while it is being sent.
+func TestReplayCountsTowardsLimit(t *testing.T) {
+	f := newFixture(t, nil)
+	f.create(t, "http://localhost/")
+	f.fanOut(t, uuid.NewV7())
+	delivery := f.deliveries(t)[0].ID
+	var jobs []func()
+	for range 50 {
+		claimed, err := f.service.ClaimDue(t.Context(), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, claimed...)
+		if _, err := f.service.Replay(t.Context(), f.merchant, delivery); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(jobs) != 40 {
+		t.Errorf("%d requests to one endpoint at once, want 40", len(jobs))
+	}
+	jobs[0]()
+	f.send(t, 1)
+}
+
+// PostgreSQL learns that a queue has grown only at the next ANALYZE. Until then, a plan
+// that reads the whole queue for one delivery looks cheap to it.
+func TestLongQueueIsNotReadWhole(t *testing.T) {
+	f := newFixture(t, nil)
+	for range 10 {
+		f.create(t, "http://localhost/")
+	}
+	owner, err := pgx.Connect(t.Context(), f.ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	insert := `INSERT INTO webhook_deliveries (endpoint_id, merchant_id, event_id, event_type, payload, status, next_attempt_at)
+		SELECT id, merchant_id, uuidv7(), '', '', %s FROM webhook_endpoints, generate_series(1, 2000)`
+	for _, sql := range []string{fmt.Sprintf(insert, "'cancelled', NULL"), "ANALYZE", fmt.Sprintf(insert, "'pending', now()")} {
+		if _, err := owner.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rowsRead := func(action func(*dbgen.Queries) error) int {
+		t.Helper()
+		var before, after int
+		if err := pgx.BeginFunc(t.Context(), f.pool, func(tx pgx.Tx) error {
+			const counter = "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relname = 'webhook_deliveries'"
+			return errors.Join(
+				tx.QueryRow(t.Context(), counter).Scan(&before),
+				action(dbgen.New(tx)),
+				tx.QueryRow(t.Context(), counter).Scan(&after),
+			)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return after - before
+	}
+	var claimed []dbgen.ClaimWebhookDeliveriesRow
+	if n := rowsRead(func(q *dbgen.Queries) (err error) {
+		claimed, err = q.ClaimWebhookDeliveries(t.Context(), dbgen.ClaimWebhookDeliveriesParams{BatchSize: 400, LeaseSeconds: 60, EndpointLimit: 40})
+		return err
+	}); len(claimed) != 400 || n > 2000 {
+		t.Errorf("claiming %d of 20,000 deliveries read %d rows", len(claimed), n)
+	}
+	if n := rowsRead(func(q *dbgen.Queries) error {
+		return q.RecordWebhookAttempt(t.Context(), dbgen.RecordWebhookAttemptParams{ID: claimed[0].ID, Attempts: 1, Status: "delivered"})
+	}); n > 10 {
+		t.Errorf("recording one result read %d rows", n)
 	}
 }
 
@@ -349,7 +483,7 @@ func TestLostDeliveryIsSentAgain(t *testing.T) {
 	f.create(t, target.URL)
 	f.fanOut(t, uuid.NewV7())
 	// A worker claims the delivery, then crashes.
-	if _, err := dbgen.New(f.pool).ClaimWebhookDeliveries(t.Context(), dbgen.ClaimWebhookDeliveriesParams{BatchSize: 1, LeaseSeconds: 0.2}); err != nil {
+	if _, err := dbgen.New(f.pool).ClaimWebhookDeliveries(t.Context(), dbgen.ClaimWebhookDeliveriesParams{BatchSize: 1, LeaseSeconds: 0.2, EndpointLimit: 1}); err != nil {
 		t.Fatal(err)
 	}
 	f.send(t, 0)

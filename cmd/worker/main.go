@@ -23,7 +23,6 @@ import (
 
 const (
 	operationWorkers   = 50
-	deliveryWorkers    = 50
 	authorizationBatch = 100
 	settlementBatch    = 20
 	missingBatch       = 1000
@@ -90,7 +89,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		app.Work(ctx, log, "operations", operationWorkers, 200*time.Millisecond, core.Payments.ClaimDue)
 	})
 	wg.Go(func() {
-		app.Work(ctx, log, "webhooks", deliveryWorkers, 200*time.Millisecond, core.Webhooks.ClaimDue)
+		app.Work(ctx, log, "webhooks", webhook.Workers, 200*time.Millisecond, core.Webhooks.ClaimDue)
 	})
 	start("expired authorizations", time.Minute, func(ctx context.Context) (int, error) {
 		return core.Payments.VoidExpiredAuthorizations(ctx, authorizationBatch)

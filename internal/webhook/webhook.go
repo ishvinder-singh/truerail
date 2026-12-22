@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 	"uuid"
 
@@ -28,6 +30,8 @@ const (
 	statusDelivered = "delivered"
 	statusExhausted = "exhausted"
 
+	// Workers is how many deliveries to send at once.
+	Workers      = 500
 	maxEndpoints = 10
 	// claimLease must exceed requestTimeout. After it, a lost delivery is tried again.
 	claimLease       = 30 * time.Second
@@ -42,6 +46,9 @@ var (
 type Config struct {
 	// AllowPrivate permits http and private addresses, for local development.
 	AllowPrivate bool
+	// EndpointLimit is how many deliveries one endpoint gets at once. All maxEndpoints of
+	// a merchant together must stay below Workers, so that they cannot block others.
+	EndpointLimit int32
 	// RetryDelays are the waits between attempts. There is one more attempt than delays.
 	RetryDelays []time.Duration
 	// SecretOverlap is how long the old secret still signs after a rotation.
@@ -50,6 +57,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
+		EndpointLimit: 40,
 		RetryDelays: []time.Duration{
 			5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute,
 			time.Hour, 3 * time.Hour, 8 * time.Hour,
@@ -64,10 +72,17 @@ type Service struct {
 	client *http.Client
 	config Config
 	log    *slog.Logger
+
+	mu sync.Mutex
+	// inProgress counts the requests per endpoint. A replayed delivery can have several.
+	inProgress map[uuid.UUID]int
 }
 
 func NewService(pool *pgxpool.Pool, cipher *Cipher, config Config, log *slog.Logger) *Service {
-	return &Service{pool: pool, cipher: cipher, client: newHTTPClient(config.AllowPrivate), config: config, log: log}
+	return &Service{
+		pool: pool, cipher: cipher, client: newHTTPClient(config.AllowPrivate), config: config, log: log,
+		inProgress: map[uuid.UUID]int{},
+	}
 }
 
 // NewEndpoint is an endpoint together with its secret, which is shown only once.
@@ -190,14 +205,16 @@ func (s *Service) FanOut(ctx context.Context, tx pgx.Tx, e events.Event) error {
 // must start at once, because the claim expires.
 func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
 	claimed, err := dbgen.New(s.pool).ClaimWebhookDeliveries(ctx, dbgen.ClaimWebhookDeliveriesParams{
-		BatchSize: limit, LeaseSeconds: claimLease.Seconds(),
+		BatchSize: limit, LeaseSeconds: claimLease.Seconds(), EndpointLimit: s.config.EndpointLimit, InProgress: s.busyEndpoints(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("claim webhook deliveries: %w", err)
 	}
 	jobs := make([]func(), 0, len(claimed))
 	for _, delivery := range claimed {
+		s.countRequest(delivery.EndpointID, 1)
 		jobs = append(jobs, func() {
+			defer s.countRequest(delivery.EndpointID, -1)
 			// Finish and record a request that has started, even during shutdown.
 			if err := s.deliver(context.WithoutCancel(ctx), delivery); err != nil {
 				s.log.ErrorContext(ctx, "webhook delivery failed", "delivery", delivery.ID, "error", err)
@@ -205,6 +222,26 @@ func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
 		})
 	}
 	return jobs, nil
+}
+
+// busyEndpoints returns one endpoint ID per request in progress.
+func (s *Service) busyEndpoints() []uuid.UUID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var busy []uuid.UUID
+	for endpoint, requests := range s.inProgress {
+		busy = append(busy, slices.Repeat([]uuid.UUID{endpoint}, requests)...)
+	}
+	return busy
+}
+
+func (s *Service) countRequest(endpoint uuid.UUID, change int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inProgress[endpoint] += change
+	if s.inProgress[endpoint] == 0 {
+		delete(s.inProgress, endpoint)
+	}
 }
 
 func (s *Service) deliver(ctx context.Context, d dbgen.ClaimWebhookDeliveriesRow) error {

@@ -25,11 +25,30 @@ const claimWebhookDeliveries = `-- name: ClaimWebhookDeliveries :many
 WITH due AS (
     SELECT p.id
     FROM webhook_deliveries p
-    JOIN webhook_endpoints pe ON pe.id = p.endpoint_id
-    WHERE p.status = 'pending' AND p.next_attempt_at <= now() AND pe.enabled
-    ORDER BY p.next_attempt_at
-    LIMIT $2
-    FOR UPDATE OF p SKIP LOCKED
+    WHERE p.id IN (
+        SELECT next.id
+        FROM webhook_endpoints pe
+        LEFT JOIN (
+            SELECT endpoint_id, count(*) AS requests
+            FROM unnest($2::uuid[]) AS endpoint_id
+            GROUP BY endpoint_id
+        ) busy ON busy.endpoint_id = pe.id
+        CROSS JOIN LATERAL (
+            SELECT w.id, w.next_attempt_at,
+                   coalesce(busy.requests, 0) + row_number() OVER (ORDER BY w.next_attempt_at) AS place
+            FROM webhook_deliveries w
+            WHERE w.endpoint_id = pe.id AND w.status = 'pending' AND w.next_attempt_at <= now()
+            ORDER BY w.next_attempt_at
+            LIMIT $3
+        ) next
+        WHERE pe.enabled AND pe.deleted_at IS NULL AND next.place <= $3
+        ORDER BY next.place, next.next_attempt_at
+        LIMIT $4
+    )
+    -- Another worker may have claimed it in the meantime. Do not compare status here: with
+    -- statistics from an empty queue, PostgreSQL would read the whole queue.
+    AND p.next_attempt_at <= now()
+    FOR UPDATE SKIP LOCKED
 )
 UPDATE webhook_deliveries d
 SET next_attempt_at = now() + make_interval(secs => $1), attempts = d.attempts + 1
@@ -40,8 +59,10 @@ RETURNING d.id, d.endpoint_id, d.event_id, d.payload, d.attempts, e.url, e.secre
 `
 
 type ClaimWebhookDeliveriesParams struct {
-	LeaseSeconds float64
-	BatchSize    int32
+	LeaseSeconds  float64
+	InProgress    []uuid.UUID
+	EndpointLimit int32
+	BatchSize     int32
 }
 
 type ClaimWebhookDeliveriesRow struct {
@@ -55,8 +76,15 @@ type ClaimWebhookDeliveriesRow struct {
 	PreviousSecret []byte
 }
 
+// Each place goes to the endpoint with the fewest requests in progress, and no endpoint
+// gets more than endpoint_limit. in_progress has one endpoint ID per request.
 func (q *Queries) ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDeliveriesParams) ([]ClaimWebhookDeliveriesRow, error) {
-	rows, err := q.db.Query(ctx, claimWebhookDeliveries, arg.LeaseSeconds, arg.BatchSize)
+	rows, err := q.db.Query(ctx, claimWebhookDeliveries,
+		arg.LeaseSeconds,
+		arg.InProgress,
+		arg.EndpointLimit,
+		arg.BatchSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +299,7 @@ SET status           = $1,
     delivered_at     = CASE WHEN $1 = 'delivered' THEN now() END,
     last_status_code = $3,
     last_error       = $4
-WHERE id = $5 AND status = 'pending' AND attempts = $6
+WHERE id = $5 AND next_attempt_at IS NOT NULL AND attempts = $6
 `
 
 type RecordWebhookAttemptParams struct {
@@ -283,6 +311,8 @@ type RecordWebhookAttemptParams struct {
 	Attempts       int32
 }
 
+// Only a pending delivery has next_attempt_at. ClaimWebhookDeliveries explains why this
+// does not compare status.
 func (q *Queries) RecordWebhookAttempt(ctx context.Context, arg RecordWebhookAttemptParams) error {
 	_, err := q.db.Exec(ctx, recordWebhookAttempt,
 		arg.Status,

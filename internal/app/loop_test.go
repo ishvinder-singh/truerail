@@ -85,6 +85,34 @@ func TestSlowJobDelaysNoOther(t *testing.T) {
 	})
 }
 
+// A claim can find nothing because of the jobs that are running.
+func TestFinishedJobCausesClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		started := time.Now()
+		var running atomic.Bool
+		left := 5
+		app.Work(ctx, slog.New(slog.DiscardHandler), "test", 3, time.Minute, func(context.Context, int32) ([]func(), error) {
+			if running.Load() {
+				return nil, nil
+			}
+			if left == 0 {
+				stop()
+				return nil, nil
+			}
+			left--
+			running.Store(true)
+			return []func(){func() {
+				time.Sleep(time.Second)
+				running.Store(false)
+			}}, nil
+		})
+		if took := time.Since(started); took != 5*time.Second {
+			t.Errorf("5 jobs of 1s took %s, want 5s", took)
+		}
+	})
+}
+
 func TestRunAllStopsTogether(t *testing.T) {
 	failure := errors.New("failed")
 	stopped := false

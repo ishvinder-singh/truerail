@@ -38,14 +38,35 @@ FOR SHARE
 ON CONFLICT (endpoint_id, event_id) DO NOTHING;
 
 -- name: ClaimWebhookDeliveries :many
+-- Each place goes to the endpoint with the fewest requests in progress, and no endpoint
+-- gets more than endpoint_limit. in_progress has one endpoint ID per request.
 WITH due AS (
     SELECT p.id
     FROM webhook_deliveries p
-    JOIN webhook_endpoints pe ON pe.id = p.endpoint_id
-    WHERE p.status = 'pending' AND p.next_attempt_at <= now() AND pe.enabled
-    ORDER BY p.next_attempt_at
-    LIMIT @batch_size
-    FOR UPDATE OF p SKIP LOCKED
+    WHERE p.id IN (
+        SELECT next.id
+        FROM webhook_endpoints pe
+        LEFT JOIN (
+            SELECT endpoint_id, count(*) AS requests
+            FROM unnest(@in_progress::uuid[]) AS endpoint_id
+            GROUP BY endpoint_id
+        ) busy ON busy.endpoint_id = pe.id
+        CROSS JOIN LATERAL (
+            SELECT w.id, w.next_attempt_at,
+                   coalesce(busy.requests, 0) + row_number() OVER (ORDER BY w.next_attempt_at) AS place
+            FROM webhook_deliveries w
+            WHERE w.endpoint_id = pe.id AND w.status = 'pending' AND w.next_attempt_at <= now()
+            ORDER BY w.next_attempt_at
+            LIMIT @endpoint_limit
+        ) next
+        WHERE pe.enabled AND pe.deleted_at IS NULL AND next.place <= @endpoint_limit
+        ORDER BY next.place, next.next_attempt_at
+        LIMIT @batch_size
+    )
+    -- Another worker may have claimed it in the meantime. Do not compare status here: with
+    -- statistics from an empty queue, PostgreSQL would read the whole queue.
+    AND p.next_attempt_at <= now()
+    FOR UPDATE SKIP LOCKED
 )
 UPDATE webhook_deliveries d
 SET next_attempt_at = now() + make_interval(secs => @lease_seconds), attempts = d.attempts + 1
@@ -55,13 +76,15 @@ RETURNING d.id, d.endpoint_id, d.event_id, d.payload, d.attempts, e.url, e.secre
           (CASE WHEN e.previous_secret_expires_at > now() THEN e.previous_secret END)::bytea AS previous_secret;
 
 -- name: RecordWebhookAttempt :exec
+-- Only a pending delivery has next_attempt_at. ClaimWebhookDeliveries explains why this
+-- does not compare status.
 UPDATE webhook_deliveries
 SET status           = @status,
     next_attempt_at  = CASE WHEN @status = 'pending' THEN now() + make_interval(secs => @retry_in_seconds) END,
     delivered_at     = CASE WHEN @status = 'delivered' THEN now() END,
     last_status_code = @last_status_code,
     last_error       = @last_error
-WHERE id = @id AND status = 'pending' AND attempts = @attempts;
+WHERE id = @id AND next_attempt_at IS NOT NULL AND attempts = @attempts;
 
 -- name: ListWebhookDeliveries :many
 SELECT * FROM webhook_deliveries

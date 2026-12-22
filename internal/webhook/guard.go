@@ -68,8 +68,8 @@ func newHTTPClient(allowPrivate bool) *http.Client {
 		// Without Proxy, environment settings cannot route around the address check.
 		Transport: &http.Transport{
 			DialContext: dialer.DialContext, TLSHandshakeTimeout: requestTimeout,
-			// The worker sends this many requests at once, possibly all to one merchant.
-			MaxIdleConnsPerHost: 50, IdleConnTimeout: 30 * time.Second, ForceAttemptHTTP2: true,
+			// Endpoints of many merchants can be on one host.
+			MaxIdleConnsPerHost: Workers, IdleConnTimeout: 30 * time.Second, ForceAttemptHTTP2: true,
 		},
 	}
 }
