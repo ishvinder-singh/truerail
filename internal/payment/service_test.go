@@ -25,18 +25,19 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/testkit"
 )
 
-// An ordinary call must finish within sendTimeout even on a busy machine. A late approval
-// must arrive after bravo's window and before the last follow-up.
+// The simulator ends a hanging call after hangFor, and the client waits longer than that.
+// So a busy machine does not turn an ordinary answer into an unknown result. A late
+// approval must arrive after bravo's window and before the last follow-up.
 const (
-	sendTimeout = time.Second
-	window      = 1200 * time.Millisecond
-	lateDelay   = 3600 * time.Millisecond
+	hangFor   = time.Second
+	window    = 1200 * time.Millisecond
+	lateDelay = 3600 * time.Millisecond
 )
 
 func testConfig() payment.Config {
 	return payment.Config{
 		PaymentTTL: time.Minute, AuthorizationTTL: time.Hour, InlineBudget: 20 * time.Second,
-		SendTimeout: sendTimeout, StaleAfter: 2400 * time.Millisecond,
+		SendTimeout: hangFor, StaleAfter: 2400 * time.Millisecond,
 		RetryBase: 20 * time.Millisecond, RetryMax: 100 * time.Millisecond, ReviewAfter: time.Minute,
 		FollowUps: []time.Duration{800 * time.Millisecond, 2400 * time.Millisecond},
 	}
@@ -62,9 +63,6 @@ type fixture struct {
 	providers []provider.Provider
 	merchant  uuid.UUID
 	service   *payment.Service
-	// patient gives a provider 15 s to answer, so that a busy machine does not turn an
-	// approval into an unknown result.
-	patient *payment.Service
 }
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -78,16 +76,20 @@ func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
 	t.Helper()
 	f := &fixture{db: testkit.NewDatabase(t), simulator: testkit.NewEmptyDatabase(t), merchant: uuid.New()}
 	var err error
-	f.sim, err = pspsim.New(t.Context(), f.simulator, pspsim.Config{APIKey: "secret", HangFor: 20 * time.Second, LateDelay: lateDelay}, quiet)
+	f.sim, err = pspsim.New(t.Context(), f.simulator, pspsim.Config{APIKey: "secret", HangFor: hangFor, LateDelay: lateDelay}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(f.sim.Handler())
+	server := httptest.NewUnstartedServer(f.sim.Handler())
+	// When a reused connection drops, Go resends a request that has an Idempotency-Key.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
 	t.Cleanup(func() {
 		server.Close()
 		f.sim.Wait()
 	})
-	f.providers = newProviders(server.URL, sendTimeout)
+	config := provider.Config{BaseURL: server.URL, APIKey: "secret", Timeout: 15 * time.Second}
+	f.providers = []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, window)}
 	if _, err := f.db.App.Exec(t.Context(), `INSERT INTO merchants (id, name) VALUES ($1, 'test')`, f.merchant); err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +99,7 @@ func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
 		t.Fatal(err)
 	}
 	f.service = f.newService(f.providers, "alpha", "bravo")
-	f.patient = f.newService(newProviders(server.URL, 15*time.Second), "alpha", "bravo")
 	return f
-}
-
-func newProviders(url string, timeout time.Duration) []provider.Provider {
-	config := provider.Config{BaseURL: url, APIKey: "secret", Timeout: timeout}
-	return []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, window)}
 }
 
 func (f *fixture) newService(providers []provider.Provider, route ...string) *payment.Service {
@@ -122,12 +118,7 @@ func params(token, captureMethod string) payment.CreateParams {
 
 func (f *fixture) create(t *testing.T, token, captureMethod string) dbgen.Payment {
 	t.Helper()
-	return f.createOn(t, f.service, token, captureMethod)
-}
-
-func (f *fixture) createOn(t *testing.T, service *payment.Service, token, captureMethod string) dbgen.Payment {
-	t.Helper()
-	p, err := service.Create(t.Context(), f.request(), params(token, captureMethod))
+	p, err := f.service.Create(t.Context(), f.request(), params(token, captureMethod))
 	if err != nil {
 		t.Fatal(err)
 	}
