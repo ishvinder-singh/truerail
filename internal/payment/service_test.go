@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,14 @@ func (alwaysHealthy) Available(context.Context) func(string) bool {
 	return func(string) bool { return true }
 }
 func (alwaysHealthy) Report(context.Context, string, bool) {}
+
+// onlyHealthy names the providers that may get new payments.
+type onlyHealthy []string
+
+func (h onlyHealthy) Available(context.Context) func(string) bool {
+	return func(name string) bool { return slices.Contains(h, name) }
+}
+func (onlyHealthy) Report(context.Context, string, bool) {}
 
 type fixture struct {
 	db        testkit.Database
@@ -621,6 +630,81 @@ func TestWebhookDuringLostResponse(t *testing.T) {
 	if late := f.count(t, "SELECT count(*) FROM provider_operations WHERE next_run_at > now()"); late != 0 {
 		t.Errorf("%d of 200 lookups still wait for a retry although the webhook arrived", late)
 	}
+}
+
+// webhookDuringLookup answers every lookup with the same result. The provider's webhook
+// arrives before that answer does.
+type webhookDuringLookup struct {
+	provider.Provider
+	notify func(reference uuid.UUID)
+	result provider.Result
+	err    error
+}
+
+func (w webhookDuringLookup) Lookup(_ context.Context, reference uuid.UUID) (provider.Result, error) {
+	w.notify(reference)
+	return w.result, w.err
+}
+
+func TestWebhookDuringLookupCausesAnother(t *testing.T) {
+	for name, tt := range map[string]struct {
+		state  string
+		result provider.Result
+		err    error
+	}{
+		"no answer":                 {state: "unknown", err: errors.New("unavailable")},
+		"failed, still not found":   {state: "failed", err: provider.ErrNotFound},
+		"declined, the same answer": {state: "declined", result: provider.Result{Outcome: provider.Declined}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			p := f.create(t, "tok_alpha_authorize_error_done", payment.CaptureManual)
+			operation := f.authorization(t, p.ID)
+			f.exec(t, "UPDATE provider_operations SET state = $1, follow_ups_left = 1, next_run_at = now()", tt.state)
+			config := testConfig()
+			config.RetryBase, config.RetryMax = time.Hour, time.Hour
+			alpha := webhookDuringLookup{Provider: f.providers[0], result: tt.result, err: tt.err, notify: func(reference uuid.UUID) {
+				if err := f.service.Notify(t.Context(), "alpha", provider.Notification{EventID: "event", Reference: reference}); err != nil {
+					t.Error(err)
+				}
+			}}
+			worker := payment.NewService(f.db.App, []provider.Provider{alpha}, fixedRoute{"alpha"}, alwaysHealthy{}, config, quiet)
+			if n, err := testkit.RunJobs(worker.ClaimDue(t.Context(), 10)); n != 1 || err != nil {
+				t.Fatalf("ran %d lookups, %v, want 1", n, err)
+			}
+			if n := f.count(t, "SELECT count(*) FROM provider_operations WHERE id = $1 AND next_run_at <= now()", operation); n != 1 {
+				t.Error("the webhook causes no new lookup")
+			}
+		})
+	}
+}
+
+func TestRepeatedWebhookCausesAnotherLookup(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	p := f.create(t, "tok_alpha_authorize_error_done", payment.CaptureManual)
+	n := provider.Notification{EventID: "event", Reference: f.authorization(t, p.ID)}
+	for i := range 2 {
+		f.exec(t, "UPDATE provider_operations SET next_run_at = now() + interval '1 hour'")
+		if err := f.service.Notify(t.Context(), "alpha", n); err != nil {
+			t.Fatal(err)
+		}
+		if due := f.count(t, "SELECT count(*) FROM provider_operations WHERE next_run_at <= now()"); due != 1 {
+			t.Errorf("webhook %d causes no lookup", i+1)
+		}
+	}
+}
+
+func TestFailoverSkipsUnhealthyProvider(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	service := payment.NewService(f.db.App, f.providers, fixedRoute{"alpha", "bravo"}, onlyHealthy{"alpha"}, testConfig(), quiet)
+	p, err := service.Create(t.Context(), f.request(), params("tok_alpha_authorize_declined_soft", payment.CaptureManual))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPayment(t, p, payment.StatusFailed, "", "issuer_unavailable")
 }
 
 func TestResultSeesWhatChangedWhileItWaited(t *testing.T) {

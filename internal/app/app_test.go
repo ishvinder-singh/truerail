@@ -50,6 +50,7 @@ func TestNewCore(t *testing.T) {
 
 	for name, value := range map[string]string{
 		"DATABASE_URL": "", "PROVIDER_TIMEOUT": "soon", "WEBHOOK_ENCRYPTION_KEY": "short", "WEBHOOK_ALLOW_PRIVATE": "maybe",
+		"STALE_AFTER": "24s", // Three times the default PROVIDER_TIMEOUT.
 	} {
 		t.Run("invalid "+name, func(t *testing.T) {
 			t.Setenv(name, value)

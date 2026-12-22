@@ -14,7 +14,7 @@ import (
 
 const claimOperations = `-- name: ClaimOperations :many
 WITH due AS (
-    SELECT id, started_at
+    SELECT id, started_at, payment_id, target_operation_id
     FROM provider_operations
     WHERE next_run_at <= now()
     ORDER BY next_run_at
@@ -25,8 +25,12 @@ UPDATE provider_operations o
 SET next_run_at = now() + make_interval(secs => $1),
     started_at  = coalesce(o.started_at, now())
 FROM due
+JOIN payments p ON p.id = due.payment_id
+LEFT JOIN provider_operations t ON t.id = due.target_operation_id
 WHERE o.id = due.id
-RETURNING o.id, (due.started_at IS NULL)::boolean AS never_started
+RETURNING o.id, o.payment_id, o.kind, o.provider, o.amount, o.currency, o.state, o.target_operation_id, o.refund_id, o.provider_transaction_id, o.decline_code, o.decline_is_final, o.error, o.started_at, o.next_run_at, o.attempts, o.follow_ups_left, o.created_at, o.updated_at, o.settled_at, p.payment_token, t.provider_transaction_id AS target_transaction_id,
+          extract(epoch FROM now() - o.started_at)::float8 AS seconds_since_start,
+          (due.started_at IS NULL)::boolean AS never_started
 `
 
 type ClaimOperationsParams struct {
@@ -35,8 +39,11 @@ type ClaimOperationsParams struct {
 }
 
 type ClaimOperationsRow struct {
-	ID           uuid.UUID
-	NeverStarted bool
+	ProviderOperation   ProviderOperation
+	PaymentToken        string
+	TargetTransactionID *string
+	SecondsSinceStart   float64
+	NeverStarted        bool
 }
 
 func (q *Queries) ClaimOperations(ctx context.Context, arg ClaimOperationsParams) ([]ClaimOperationsRow, error) {
@@ -48,7 +55,32 @@ func (q *Queries) ClaimOperations(ctx context.Context, arg ClaimOperationsParams
 	items := []ClaimOperationsRow{}
 	for rows.Next() {
 		var i ClaimOperationsRow
-		if err := rows.Scan(&i.ID, &i.NeverStarted); err != nil {
+		if err := rows.Scan(
+			&i.ProviderOperation.ID,
+			&i.ProviderOperation.PaymentID,
+			&i.ProviderOperation.Kind,
+			&i.ProviderOperation.Provider,
+			&i.ProviderOperation.Amount,
+			&i.ProviderOperation.Currency,
+			&i.ProviderOperation.State,
+			&i.ProviderOperation.TargetOperationID,
+			&i.ProviderOperation.RefundID,
+			&i.ProviderOperation.ProviderTransactionID,
+			&i.ProviderOperation.DeclineCode,
+			&i.ProviderOperation.DeclineIsFinal,
+			&i.ProviderOperation.Error,
+			&i.ProviderOperation.StartedAt,
+			&i.ProviderOperation.NextRunAt,
+			&i.ProviderOperation.Attempts,
+			&i.ProviderOperation.FollowUpsLeft,
+			&i.ProviderOperation.CreatedAt,
+			&i.ProviderOperation.UpdatedAt,
+			&i.ProviderOperation.SettledAt,
+			&i.PaymentToken,
+			&i.TargetTransactionID,
+			&i.SecondsSinceStart,
+			&i.NeverStarted,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -62,9 +94,10 @@ func (q *Queries) ClaimOperations(ctx context.Context, arg ClaimOperationsParams
 const clearNextRun = `-- name: ClearNextRun :exec
 UPDATE provider_operations
 SET next_run_at = NULL
-WHERE id = $1 AND state NOT IN ('pending', 'unknown')
+WHERE id = $1 AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp()
 `
 
+// See UpdateOperation for the last condition.
 func (q *Queries) ClearNextRun(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, clearNextRun, id)
 	return err
@@ -98,53 +131,6 @@ func (q *Queries) GetOperation(ctx context.Context, id uuid.UUID) (ProviderOpera
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SettledAt,
-	)
-	return i, err
-}
-
-const getOperationCall = `-- name: GetOperationCall :one
-SELECT o.id, o.payment_id, o.kind, o.provider, o.amount, o.currency, o.state, o.target_operation_id, o.refund_id, o.provider_transaction_id, o.decline_code, o.decline_is_final, o.error, o.started_at, o.next_run_at, o.attempts, o.follow_ups_left, o.created_at, o.updated_at, o.settled_at, p.payment_token, t.provider_transaction_id AS target_transaction_id,
-       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start
-FROM provider_operations o
-JOIN payments p ON p.id = o.payment_id
-LEFT JOIN provider_operations t ON t.id = o.target_operation_id
-WHERE o.id = $1
-`
-
-type GetOperationCallRow struct {
-	ProviderOperation   ProviderOperation
-	PaymentToken        string
-	TargetTransactionID *string
-	SecondsSinceStart   float64
-}
-
-func (q *Queries) GetOperationCall(ctx context.Context, id uuid.UUID) (GetOperationCallRow, error) {
-	row := q.db.QueryRow(ctx, getOperationCall, id)
-	var i GetOperationCallRow
-	err := row.Scan(
-		&i.ProviderOperation.ID,
-		&i.ProviderOperation.PaymentID,
-		&i.ProviderOperation.Kind,
-		&i.ProviderOperation.Provider,
-		&i.ProviderOperation.Amount,
-		&i.ProviderOperation.Currency,
-		&i.ProviderOperation.State,
-		&i.ProviderOperation.TargetOperationID,
-		&i.ProviderOperation.RefundID,
-		&i.ProviderOperation.ProviderTransactionID,
-		&i.ProviderOperation.DeclineCode,
-		&i.ProviderOperation.DeclineIsFinal,
-		&i.ProviderOperation.Error,
-		&i.ProviderOperation.StartedAt,
-		&i.ProviderOperation.NextRunAt,
-		&i.ProviderOperation.Attempts,
-		&i.ProviderOperation.FollowUpsLeft,
-		&i.ProviderOperation.CreatedAt,
-		&i.ProviderOperation.UpdatedAt,
-		&i.ProviderOperation.SettledAt,
-		&i.PaymentToken,
-		&i.TargetTransactionID,
-		&i.SecondsSinceStart,
 	)
 	return i, err
 }
@@ -287,7 +273,7 @@ const scheduleFollowUp = `-- name: ScheduleFollowUp :exec
 UPDATE provider_operations
 SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => $1::float8)
-WHERE id = $2 AND state NOT IN ('pending', 'unknown')
+WHERE id = $2 AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp()
 `
 
 type ScheduleFollowUpParams struct {
@@ -295,6 +281,7 @@ type ScheduleFollowUpParams struct {
 	ID           uuid.UUID
 }
 
+// See UpdateOperation for the last condition.
 func (q *Queries) ScheduleFollowUp(ctx context.Context, arg ScheduleFollowUpParams) error {
 	_, err := q.db.Exec(ctx, scheduleFollowUp, arg.RunInSeconds, arg.ID)
 	return err
@@ -308,7 +295,10 @@ SET state                   = $1,
     decline_is_final        = $4,
     error                   = $5,
     started_at              = $6,
-    next_run_at             = now() + make_interval(secs => $7::float8),
+    next_run_at             = CASE
+        WHEN $7::float8 IS NOT NULL AND next_run_at <= clock_timestamp() THEN next_run_at
+        ELSE now() + make_interval(secs => $7::float8)
+    END,
     attempts                = $8,
     follow_ups_left         = $9,
     updated_at              = now()
@@ -328,6 +318,8 @@ type UpdateOperationParams struct {
 	ID                    uuid.UUID
 }
 
+// While a call runs, its lease keeps next_run_at in the future. If it is due anyway, a
+// webhook asked for another lookup, and that must stay unless the result is final.
 func (q *Queries) UpdateOperation(ctx context.Context, arg UpdateOperationParams) error {
 	_, err := q.db.Exec(ctx, updateOperation,
 		arg.State,

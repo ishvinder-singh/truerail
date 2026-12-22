@@ -34,7 +34,8 @@ type Config struct {
 	InlineBudget time.Duration
 	// SendTimeout must match the provider client's timeout.
 	SendTimeout time.Duration
-	// StaleAfter must exceed SendTimeout. A started call without a result is then lost.
+	// StaleAfter is when a started call without a result counts as lost. It must exceed
+	// three times SendTimeout, because the worker may look up, resend and cancel in turn.
 	StaleAfter  time.Duration
 	RetryBase   time.Duration
 	RetryMax    time.Duration

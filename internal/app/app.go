@@ -126,8 +126,8 @@ func NewCore(ctx context.Context, log *slog.Logger) (*Core, error) {
 	encryptionKey := env.Required("WEBHOOK_ENCRYPTION_KEY")
 	webhooks := webhook.DefaultConfig()
 	webhooks.AllowPrivate = env.Bool("WEBHOOK_ALLOW_PRIVATE")
-	if settings.StaleAfter <= settings.SendTimeout {
-		return nil, errors.New("STALE_AFTER must be longer than PROVIDER_TIMEOUT")
+	if settings.StaleAfter <= 3*settings.SendTimeout {
+		return nil, errors.New("STALE_AFTER must be longer than three times PROVIDER_TIMEOUT")
 	}
 	missingAfter := env.Duration("SETTLEMENT_MISSING_AFTER", 48*time.Hour)
 	if err := env.Err(); err != nil {

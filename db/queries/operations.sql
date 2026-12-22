@@ -13,6 +13,8 @@ SELECT * FROM provider_operations WHERE id = @id;
 SELECT * FROM provider_operations WHERE payment_id = @payment_id ORDER BY created_at, id;
 
 -- name: UpdateOperation :exec
+-- While a call runs, its lease keeps next_run_at in the future. If it is due anyway, a
+-- webhook asked for another lookup, and that must stay unless the result is final.
 UPDATE provider_operations
 SET state                   = @state,
     provider_transaction_id = @provider_transaction_id,
@@ -20,7 +22,10 @@ SET state                   = @state,
     decline_is_final        = @decline_is_final,
     error                   = @error,
     started_at              = @started_at,
-    next_run_at             = now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8),
+    next_run_at             = CASE
+        WHEN sqlc.narg(run_in_seconds)::float8 IS NOT NULL AND next_run_at <= clock_timestamp() THEN next_run_at
+        ELSE now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8)
+    END,
     attempts                = @attempts,
     follow_ups_left         = @follow_ups_left,
     updated_at              = now()
@@ -28,7 +33,7 @@ WHERE id = @id;
 
 -- name: ClaimOperations :many
 WITH due AS (
-    SELECT id, started_at
+    SELECT id, started_at, payment_id, target_operation_id
     FROM provider_operations
     WHERE next_run_at <= now()
     ORDER BY next_run_at
@@ -39,22 +44,19 @@ UPDATE provider_operations o
 SET next_run_at = now() + make_interval(secs => @lease_seconds),
     started_at  = coalesce(o.started_at, now())
 FROM due
+JOIN payments p ON p.id = due.payment_id
+LEFT JOIN provider_operations t ON t.id = due.target_operation_id
 WHERE o.id = due.id
-RETURNING o.id, (due.started_at IS NULL)::boolean AS never_started;
-
--- name: GetOperationCall :one
-SELECT sqlc.embed(o), p.payment_token, t.provider_transaction_id AS target_transaction_id,
-       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start
-FROM provider_operations o
-JOIN payments p ON p.id = o.payment_id
-LEFT JOIN provider_operations t ON t.id = o.target_operation_id
-WHERE o.id = @id;
+RETURNING sqlc.embed(o), p.payment_token, t.provider_transaction_id AS target_transaction_id,
+          extract(epoch FROM now() - o.started_at)::float8 AS seconds_since_start,
+          (due.started_at IS NULL)::boolean AS never_started;
 
 -- name: ScheduleFollowUp :exec
 UPDATE provider_operations
 SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8)
-WHERE id = @id AND state NOT IN ('pending', 'unknown');
+-- See UpdateOperation for the last condition.
+WHERE id = @id AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp();
 
 -- name: RunOperationNow :exec
 UPDATE provider_operations
@@ -70,4 +72,5 @@ WHERE o.id = @id AND o.state = 'unknown'
 -- name: ClearNextRun :exec
 UPDATE provider_operations
 SET next_run_at = NULL
-WHERE id = @id AND state NOT IN ('pending', 'unknown');
+-- See UpdateOperation for the last condition.
+WHERE id = @id AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp();

@@ -25,6 +25,15 @@ func TestEveryStatementCanFail(t *testing.T) {
 	}{
 		{name: "create", want: payment.StatusCaptured, start: createWith("tok_ok")},
 		{name: "create with failover", want: payment.StatusCaptured, start: createWith("tok_alpha_authorize_declined_soft")},
+		{name: "failover by the worker", want: payment.StatusCaptured, start: func(t *testing.T, f *fixture) action {
+			config := testConfig()
+			config.InlineBudget = 0
+			service := payment.NewService(f.db.App, f.providers, fixedRoute{"alpha", "bravo"}, alwaysHealthy{}, config, quiet)
+			if _, err := service.Create(t.Context(), f.request(), params("tok_alpha_authorize_declined_soft", payment.CaptureAutomatic)); err != nil {
+				t.Fatal(err)
+			}
+			return func() error { _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); return err }
+		}},
 		{name: "create with declined capture", want: payment.StatusFailed, start: createWith("tok_any_capture_declined_final")},
 		{name: "create with unknown result", want: payment.StatusCaptured, start: createWith("tok_alpha_capture_error_done")},
 		{name: "capture", want: payment.StatusCaptured, start: func(t *testing.T, f *fixture) action {

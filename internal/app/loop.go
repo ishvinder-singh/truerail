@@ -32,7 +32,8 @@ func Loop(ctx context.Context, log *slog.Logger, name string, interval time.Dura
 }
 
 // Work runs the jobs that claim returns, at most size at a time, until ctx ends. It
-// claims only as many jobs as it can start at once, so a slow job delays no other one.
+// claims only as many jobs as it can start at once. A slow job takes one place, so
+// others wait only when slow jobs take all of them.
 func Work(ctx context.Context, log *slog.Logger, name string, size int, interval time.Duration, claim func(ctx context.Context, limit int32) ([]func(), error)) {
 	var running sync.WaitGroup
 	defer running.Wait()

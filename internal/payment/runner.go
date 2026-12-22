@@ -28,7 +28,7 @@ const (
 )
 
 // providerCall is an operation with everything that its request needs.
-type providerCall = dbgen.GetOperationCallRow
+type providerCall = dbgen.ClaimOperationsRow
 
 // drive makes the call and every call that follows from its result. After the deadline
 // it leaves the next call to the worker. It returns the payment after the last call.
@@ -217,25 +217,21 @@ func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
 		return nil, fmt.Errorf("claim operations: %w", err)
 	}
 	jobs := make([]func(), 0, len(claimed))
-	for _, c := range claimed {
+	for _, call := range claimed {
 		jobs = append(jobs, func() {
-			if err := s.runClaimed(ctx, c); err != nil && !errors.Is(err, context.Canceled) {
-				s.log.ErrorContext(ctx, "operation failed", "operation", c.ID, "error", err)
+			if err := s.runClaimed(ctx, call); err != nil && !errors.Is(err, context.Canceled) {
+				s.log.ErrorContext(ctx, "operation failed", "operation", call.ProviderOperation.ID, "error", err)
 			}
 		})
 	}
 	return jobs, nil
 }
 
-func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsRow) (err error) {
-	ctx, span := telemetry.Start(ctx, "run operation", attribute.String("operation.id", claimed.ID.String()))
-	defer func() { telemetry.End(span, err) }()
-	call, err := dbgen.New(s.pool).GetOperationCall(ctx, claimed.ID)
-	if err != nil {
-		return fmt.Errorf("read operation: %w", err)
-	}
+func (s *Service) runClaimed(ctx context.Context, call providerCall) (err error) {
 	op := call.ProviderOperation
-	if claimed.NeverStarted {
+	ctx, span := telemetry.Start(ctx, "run operation", attribute.String("operation.id", op.ID.String()))
+	defer func() { telemetry.End(span, err) }()
+	if call.NeverStarted {
 		// Finish a call that was started, even during shutdown.
 		_, err := s.drive(context.WithoutCancel(ctx), call, time.Now())
 		return err
@@ -318,9 +314,10 @@ func (s *Service) proveAbsent(ctx context.Context, p provider.Provider, call pro
 // Notify stores a provider webhook and schedules an immediate lookup. The lookup
 // decides the result, so a repeated or reordered webhook does no harm.
 //
-// The webhook can arrive while the operation is being recorded as unknown. Notify
+// The webhook can arrive while the first result is being recorded as unknown. Notify
 // commits the event before it looks at the operation, and apply commits the operation
 // before it looks for an event. So at least one of them sees the other, without a lock.
+// UpdateOperation handles a webhook that arrives during a later lookup.
 func (s *Service) Notify(ctx context.Context, providerName string, n provider.Notification) error {
 	q := dbgen.New(s.pool)
 	if err := q.InsertProviderWebhookEvent(ctx, dbgen.InsertProviderWebhookEventParams{
