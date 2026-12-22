@@ -80,11 +80,8 @@ FROM webhook_endpoints e
 WHERE d.id = @id AND d.merchant_id = @merchant_id AND e.id = d.endpoint_id AND e.deleted_at IS NULL
 RETURNING d.*;
 
--- name: InsertProviderWebhookEvent :execrows
+-- name: InsertProviderWebhookEvent :exec
 INSERT INTO provider_webhook_events (provider, event_id, reference, matched)
 VALUES (@provider, @event_id, @reference::uuid,
         EXISTS (SELECT FROM provider_operations o WHERE o.id = @reference::uuid AND o.provider = @provider))
 ON CONFLICT DO NOTHING;
-
--- name: HasProviderWebhook :one
-SELECT EXISTS (SELECT FROM provider_webhook_events WHERE reference = @reference AND provider = @provider);

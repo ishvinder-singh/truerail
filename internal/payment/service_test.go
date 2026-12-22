@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
@@ -544,6 +545,52 @@ func TestCrashRecovery(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// lostResponse reports every result as unknown. The provider's webhook arrives at the
+// same moment.
+type lostResponse struct {
+	provider.Provider
+	notify func(reference uuid.UUID)
+}
+
+func (l lostResponse) Execute(ctx context.Context, r provider.Request) provider.Result {
+	l.Provider.Execute(ctx, r)
+	l.notify(r.Reference)
+	return provider.Result{Outcome: provider.Unknown}
+}
+
+func TestWebhookDuringLostResponse(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	config := testConfig()
+	// Without the webhook, nothing would happen within the test.
+	config.RetryBase, config.RetryMax = time.Hour, time.Hour
+	var notified sync.WaitGroup
+	alpha := lostResponse{Provider: f.providers[0], notify: func(reference uuid.UUID) {
+		notified.Go(func() {
+			time.Sleep(rand.N(4 * time.Millisecond))
+			if err := f.service.Notify(t.Context(), "alpha", provider.Notification{EventID: reference.String(), Reference: reference}); err != nil {
+				t.Error(err)
+			}
+		})
+	}}
+	service := payment.NewService(f.db.App, []provider.Provider{alpha}, fixedRoute{"alpha"}, alwaysHealthy{}, config, quiet)
+	for range 40 {
+		var created sync.WaitGroup
+		for range 5 {
+			created.Go(func() {
+				if _, err := service.Create(t.Context(), f.request(), params("tok_ok", payment.CaptureManual)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		created.Wait()
+	}
+	notified.Wait()
+	if late := f.count(t, "SELECT count(*) FROM provider_operations WHERE next_run_at > now()"); late != 0 {
+		t.Errorf("%d of 200 lookups still wait for a retry although the webhook arrived", late)
 	}
 }
 

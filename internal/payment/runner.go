@@ -128,6 +128,13 @@ func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Resul
 		p.Payment, next, err = s.advance(ctx, q, tx, p, advanceOptions{available: available, inline: o.inline})
 		return err
 	})
+	if err == nil && result.Outcome == provider.Unknown && !o.recovering {
+		// The provider's webhook often arrives while its response is lost. Notify explains
+		// why this must follow the commit.
+		if err = dbgen.New(s.pool).RunOperationIfNotified(ctx, id); err != nil {
+			err = fmt.Errorf("check provider webhooks: %w", err)
+		}
+	}
 	return p.Payment, next, err
 }
 
@@ -155,16 +162,6 @@ func (s *Service) record(ctx context.Context, q *dbgen.Queries, op *dbgen.Provid
 			op.StartedAt = new(time.Now())
 		}
 		runIn = new(s.backoff(op.Attempts))
-		if !o.recovering {
-			// The provider's webhook often arrives while its response is lost.
-			notified, err := q.HasProviderWebhook(ctx, dbgen.HasProviderWebhookParams{Reference: op.ID, Provider: op.Provider})
-			if err != nil {
-				return fmt.Errorf("check provider webhooks: %w", err)
-			}
-			if notified {
-				runIn = new(time.Duration(0))
-			}
-		}
 	case op.State == stateFailed && o.followUp && len(s.config.FollowUps) > 0:
 		op.FollowUpsLeft = int32(len(s.config.FollowUps)) //nolint:gosec // A handful of configured delays.
 		runIn = &s.config.FollowUps[0]
@@ -322,32 +319,21 @@ func (s *Service) proveAbsent(ctx context.Context, p provider.Provider, call pro
 
 // Notify stores a provider webhook and schedules an immediate lookup. The lookup
 // decides the result, so a repeated or reordered webhook does no harm.
+//
+// The webhook can arrive while the operation is being recorded as unknown. Notify
+// commits the event before it looks at the operation, and apply commits the operation
+// before it looks for an event. So at least one of them sees the other, without a lock.
 func (s *Service) Notify(ctx context.Context, providerName string, n provider.Notification) error {
-	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		q := dbgen.New(tx)
-		// With the payment locked, this either sees the operation as unknown or is
-		// seen by the transaction that records it as unknown.
-		op, err := q.GetOperation(ctx, n.Reference)
-		if err == nil {
-			_, err = q.LockPayment(ctx, op.PaymentID)
-		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("lock payment: %w", err)
-		}
-		inserted, err := q.InsertProviderWebhookEvent(ctx, dbgen.InsertProviderWebhookEventParams{
-			Provider: providerName, EventID: n.EventID, Reference: n.Reference,
-		})
-		if err != nil {
-			return fmt.Errorf("store provider webhook: %w", err)
-		}
-		if inserted == 0 {
-			return nil
-		}
-		if err := q.RunOperationNow(ctx, dbgen.RunOperationNowParams{ID: n.Reference, Provider: providerName}); err != nil {
-			return fmt.Errorf("schedule lookup: %w", err)
-		}
-		return nil
-	})
+	q := dbgen.New(s.pool)
+	if err := q.InsertProviderWebhookEvent(ctx, dbgen.InsertProviderWebhookEventParams{
+		Provider: providerName, EventID: n.EventID, Reference: n.Reference,
+	}); err != nil {
+		return fmt.Errorf("store provider webhook: %w", err)
+	}
+	if err := q.RunOperationNow(ctx, dbgen.RunOperationNowParams{ID: n.Reference, Provider: providerName}); err != nil {
+		return fmt.Errorf("schedule lookup: %w", err)
+	}
+	return nil
 }
 
 // followUp looks for a late approval of an operation that was recorded as not processed.

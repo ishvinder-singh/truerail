@@ -255,6 +255,18 @@ func (q *Queries) ListOperations(ctx context.Context, paymentID uuid.UUID) ([]Pr
 	return items, nil
 }
 
+const runOperationIfNotified = `-- name: RunOperationIfNotified :exec
+UPDATE provider_operations o
+SET next_run_at = now()
+WHERE o.id = $1 AND o.state = 'unknown'
+  AND EXISTS (SELECT FROM provider_webhook_events e WHERE e.reference = o.id AND e.provider = o.provider)
+`
+
+func (q *Queries) RunOperationIfNotified(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, runOperationIfNotified, id)
+	return err
+}
+
 const runOperationNow = `-- name: RunOperationNow :exec
 UPDATE provider_operations
 SET next_run_at = now()

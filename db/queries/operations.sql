@@ -61,6 +61,12 @@ UPDATE provider_operations
 SET next_run_at = now()
 WHERE id = @id AND provider = @provider AND state IN ('unknown', 'failed', 'declined');
 
+-- name: RunOperationIfNotified :exec
+UPDATE provider_operations o
+SET next_run_at = now()
+WHERE o.id = @id AND o.state = 'unknown'
+  AND EXISTS (SELECT FROM provider_webhook_events e WHERE e.reference = o.id AND e.provider = o.provider);
+
 -- name: ClearNextRun :exec
 UPDATE provider_operations
 SET next_run_at = NULL

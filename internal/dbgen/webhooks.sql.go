@@ -128,23 +128,7 @@ func (q *Queries) GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpoint
 	return i, err
 }
 
-const hasProviderWebhook = `-- name: HasProviderWebhook :one
-SELECT EXISTS (SELECT FROM provider_webhook_events WHERE reference = $1 AND provider = $2)
-`
-
-type HasProviderWebhookParams struct {
-	Reference uuid.UUID
-	Provider  string
-}
-
-func (q *Queries) HasProviderWebhook(ctx context.Context, arg HasProviderWebhookParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasProviderWebhook, arg.Reference, arg.Provider)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const insertProviderWebhookEvent = `-- name: InsertProviderWebhookEvent :execrows
+const insertProviderWebhookEvent = `-- name: InsertProviderWebhookEvent :exec
 INSERT INTO provider_webhook_events (provider, event_id, reference, matched)
 VALUES ($1, $2, $3::uuid,
         EXISTS (SELECT FROM provider_operations o WHERE o.id = $3::uuid AND o.provider = $1))
@@ -157,12 +141,9 @@ type InsertProviderWebhookEventParams struct {
 	Reference uuid.UUID
 }
 
-func (q *Queries) InsertProviderWebhookEvent(ctx context.Context, arg InsertProviderWebhookEventParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertProviderWebhookEvent, arg.Provider, arg.EventID, arg.Reference)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) InsertProviderWebhookEvent(ctx context.Context, arg InsertProviderWebhookEventParams) error {
+	_, err := q.db.Exec(ctx, insertProviderWebhookEvent, arg.Provider, arg.EventID, arg.Reference)
+	return err
 }
 
 const insertWebhookDeliveries = `-- name: InsertWebhookDeliveries :execrows
