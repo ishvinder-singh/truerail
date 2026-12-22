@@ -1,7 +1,9 @@
 package payment
 
 import (
+	"encoding/json/v2"
 	"flag"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -23,8 +25,7 @@ func TestTransition(t *testing.T) {
 		state  string
 		effect effect
 	}
-	outcomes := []provider.Outcome{provider.Approved, provider.Declined, provider.Rejected, provider.NotSent, provider.Unknown}
-	// Each row lists the result for outcomes in the order above.
+	// Each row lists the results in the order of allOutcomes.
 	table := map[provider.Kind]map[string][5]expectation{
 		provider.Authorize: {
 			statePending:   {{stateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateFailed, record}, {stateUnknown, record}},
@@ -52,10 +53,10 @@ func TestTransition(t *testing.T) {
 	for kind, states := range table {
 		for state, row := range states {
 			for i, want := range row {
-				gotState, gotEffect := transition(kind, state, outcomes[i])
+				gotState, gotEffect := transition(kind, state, allOutcomes[i])
 				if gotState != want.state || gotEffect != want.effect {
 					t.Errorf("transition(%s, %s, %s) = %s, %d, want %s, %d",
-						kind, state, outcomes[i], gotState, gotEffect, want.state, want.effect)
+						kind, state, allOutcomes[i], gotState, gotEffect, want.state, want.effect)
 				}
 			}
 		}
@@ -165,77 +166,183 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// Whatever a provider answers, in whatever order, an unfinished payment always has
-// exactly one open call, and a second authorization never starts beside a live one.
+// simulation is a payment with the provider calls that decide started for it.
+type simulation struct {
+	payment    dbgen.Payment
+	operations []dbgen.ProviderOperation
+	history    string
+}
+
+func newSimulation(captureMethod string) simulation {
+	return simulation{payment: dbgen.Payment{
+		Amount: 100, Status: StatusProcessing, CaptureMethod: captureMethod, Route: []string{"alpha", "bravo"},
+	}}
+}
+
+func (s simulation) advance(expired bool, available []string) simulation {
+	d := decide(s.payment, s.operations, expired, func(name string) bool { return slices.Contains(available, name) })
+	s.payment, s.operations = d.payment, slices.Clone(s.operations)
+	for i := range s.operations {
+		if slices.Contains(d.orphaned, s.operations[i].ID) {
+			s.operations[i].State = stateOrphaned
+		}
+	}
+	for _, start := range d.starts {
+		s.operations = append(s.operations, dbgen.ProviderOperation{
+			// Counted IDs make equal histories lead to equal states.
+			ID: uuid.UUID{byte(len(s.operations) + 1)}, Kind: string(start.kind), Provider: start.provider,
+			Amount: start.amount, TargetOperationID: start.target, State: statePending,
+		})
+	}
+	s.history += fmt.Sprintf("advance, expired %t, available %q: %s\n", expired, available, s.payment.Status)
+	return s
+}
+
+func (s simulation) cancel() simulation {
+	s.payment.CancelRequestedAt = new(time.Unix(0, 0))
+	s.history += "cancel requested\n"
+	return s
+}
+
+// answer reports whether the provider's answer changes the state.
+func (s simulation) answer(i int, outcome provider.Outcome, declineIsFinal bool) (simulation, bool) {
+	op := s.operations[i]
+	state, effect := transition(provider.Kind(op.Kind), op.State, outcome)
+	if effect != effectRecord || state == op.State {
+		return s, false
+	}
+	op.State, op.DeclineIsFinal = state, declineIsFinal
+	s.operations = slices.Clone(s.operations)
+	s.operations[i] = op
+	s.history += fmt.Sprintf("%s at %s: %s, final %t\n", op.Kind, op.Provider, outcome, declineIsFinal)
+	return s, true
+}
+
+// check fails unless an unfinished payment has exactly one open call, no second
+// authorization is live, and every orphaned authorization is being voided.
+func (s simulation) check(t rapid.TB) {
+	t.Helper()
+	live, open := 0, 0
+	for _, op := range s.operations {
+		if op.Kind == string(provider.Authorize) && (isUnresolved(op.State) || op.State == stateSucceeded) {
+			live++
+		}
+		orphanVoid := op.Kind == string(provider.Void) && slices.ContainsFunc(s.operations, func(target dbgen.ProviderOperation) bool {
+			return target.ID == *op.TargetOperationID && target.State == stateOrphaned
+		})
+		if isUnresolved(op.State) && !orphanVoid {
+			open++
+		}
+		if op.State == stateOrphaned && find(s.operations, provider.Void, &op.ID) == nil {
+			t.Fatalf("orphaned authorization at %s is not being voided after:\n%s", op.Provider, s.history)
+		}
+	}
+	if live > 1 {
+		t.Fatalf("%d live authorizations after:\n%s", live, s.history)
+	}
+	want := 0
+	if s.payment.Status == StatusProcessing || s.payment.Status == StatusCapturePending || s.payment.Status == StatusVoidPending {
+		want = 1
+	}
+	if open != want {
+		t.Fatalf("%s payment has %d open calls, want %d, after:\n%s", s.payment.Status, open, want, s.history)
+	}
+}
+
+var allOutcomes = []provider.Outcome{provider.Approved, provider.Declined, provider.Rejected, provider.NotSent, provider.Unknown}
+
 func TestDecideNeverStrandsAPayment(t *testing.T) {
 	// The default of 100 runs misses rejected captures too often.
 	if err := flag.Set("rapid.checks", "5000"); err != nil {
 		t.Fatal(err)
 	}
-	outcomes := []provider.Outcome{provider.Approved, provider.Declined, provider.Rejected, provider.NotSent, provider.Unknown}
 	rapid.Check(t, func(t *rapid.T) {
-		p := dbgen.Payment{ID: uuid.New(), Amount: 100, Status: StatusProcessing, Route: []string{"alpha", "bravo"}}
-		p.CaptureMethod = rapid.SampledFrom([]string{CaptureAutomatic, CaptureManual}).Draw(t, "capture method")
-		var operations []dbgen.ProviderOperation
-
+		s := newSimulation(rapid.SampledFrom([]string{CaptureAutomatic, CaptureManual}).Draw(t, "capture method"))
 		advance := func() {
-			available := map[string]bool{"alpha": rapid.Bool().Draw(t, "alpha up"), "bravo": rapid.Bool().Draw(t, "bravo up")}
-			d := decide(p, operations, rapid.Bool().Draw(t, "expired"), func(name string) bool { return available[name] })
-			p = d.payment
-			for i := range operations {
-				if slices.Contains(d.orphaned, operations[i].ID) {
-					operations[i].State = stateOrphaned
+			var available []string
+			for _, name := range s.payment.Route {
+				if rapid.Bool().Draw(t, name+" up") {
+					available = append(available, name)
 				}
 			}
-			for _, s := range d.starts {
-				operations = append(operations, dbgen.ProviderOperation{
-					ID: uuid.New(), Kind: string(s.kind), Provider: s.provider, Amount: s.amount, TargetOperationID: s.target, State: statePending,
-				})
-			}
+			s = s.advance(rapid.Bool().Draw(t, "expired"), available)
+			s.check(t)
 		}
-		check := func() {
-			live, open := 0, 0
-			for _, op := range operations {
-				if op.Kind == string(provider.Authorize) && (isUnresolved(op.State) || op.State == stateSucceeded) {
-					live++
-				}
-				orphanVoid := op.Kind == string(provider.Void) && slices.ContainsFunc(operations, func(target dbgen.ProviderOperation) bool {
-					return target.ID == *op.TargetOperationID && target.State == stateOrphaned
-				})
-				if isUnresolved(op.State) && !orphanVoid {
-					open++
-				}
-				if op.State == stateOrphaned && find(operations, provider.Void, &op.ID) == nil {
-					t.Fatalf("orphaned authorization at %s is not being voided", op.Provider)
-				}
-			}
-			if live > 1 {
-				t.Fatalf("%d live authorizations", live)
-			}
-			want := 0
-			if p.Status == StatusProcessing || p.Status == StatusCapturePending || p.Status == StatusVoidPending {
-				want = 1
-			}
-			if open != want {
-				t.Fatalf("%s payment has %d open calls, want %d", p.Status, open, want)
-			}
-		}
-
 		advance()
-		check()
 		for range rapid.IntRange(1, 20).Draw(t, "steps") {
-			if p.Status == StatusProcessing && rapid.IntRange(0, 9).Draw(t, "cancel") == 0 {
-				p.CancelRequestedAt = new(time.Now())
+			if s.payment.Status == StatusProcessing && rapid.IntRange(0, 9).Draw(t, "cancel") == 0 {
+				s = s.cancel()
 			}
-			if len(operations) > 0 {
-				op := &operations[rapid.IntRange(0, len(operations)-1).Draw(t, "operation")]
-				state, effect := transition(provider.Kind(op.Kind), op.State, rapid.SampledFrom(outcomes).Draw(t, "outcome"))
-				if effect == effectRecord {
-					op.State = state
-				}
+			if len(s.operations) > 0 {
+				i := rapid.IntRange(0, len(s.operations)-1).Draw(t, "operation")
+				s, _ = s.answer(i, rapid.SampledFrom(allOutcomes).Draw(t, "outcome"), false)
 			}
 			advance()
-			check()
 		}
 	})
+}
+
+// TestEveryReachableState tries every answer, cancellation, expiry and outage of two
+// providers in every state that they lead to, until no new state appears.
+func TestEveryReachableState(t *testing.T) {
+	checked, changed := make(stateSet), make(stateSet)
+	queue := []simulation{newSimulation(CaptureAutomatic), newSimulation(CaptureManual)}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		for _, expired := range []bool{false, true} {
+			for _, available := range [][]string{nil, {"alpha"}, {"bravo"}, {"alpha", "bravo"}} {
+				next := s.advance(expired, available)
+				next.check(t)
+				if !checked.add(t, next) {
+					continue
+				}
+				for _, change := range everyChange(next) {
+					if changed.add(t, change) {
+						queue = append(queue, change)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d states", len(checked))
+}
+
+type stateSet map[string]bool
+
+// add reports whether s is new. It compares every field except the history.
+func (set stateSet) add(t *testing.T, s simulation) bool {
+	t.Helper()
+	key, err := json.Marshal([]any{s.payment, s.operations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set[string(key)] {
+		return false
+	}
+	set[string(key)] = true
+	return true
+}
+
+// everyChange returns s itself and s after each possible cancellation and answer.
+func everyChange(s simulation) []simulation {
+	changes := []simulation{s}
+	if s.payment.Status == StatusProcessing && s.payment.CancelRequestedAt == nil {
+		changes = append(changes, s.cancel())
+	}
+	for _, before := range slices.Clone(changes) {
+		for i := range before.operations {
+			for _, outcome := range allOutcomes {
+				for _, declineIsFinal := range []bool{false, true} {
+					if declineIsFinal && outcome != provider.Declined {
+						continue
+					}
+					if after, changed := before.answer(i, outcome, declineIsFinal); changed {
+						changes = append(changes, after)
+					}
+				}
+			}
+		}
+	}
+	return changes
 }

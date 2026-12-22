@@ -106,6 +106,7 @@ Go 1.27, PostgreSQL 18, Kafka 4.4, Redis 8, sqlc, OpenAPI 3.1, OpenTelemetry, Pr
 |---|---|
 | A payment is never captured twice | `TestRandomActionsInParallel`, `TestCrashRecovery` |
 | At most one authorization survives at the providers | `TestCreate`, `TestApprovalInsideAcceptanceWindow` |
+| A payment in progress always has exactly one open provider call | `TestEveryReachableState` |
 | Every ledger transaction balances and never changes | `TestRandomPostingsStayBalanced`, `TestDatabaseRejectsTampering` |
 | The ledger equals the providers' records | `TestChaos`, `TestBooksHoldForRandomSettlements` |
 | Parallel requests with one key create one payment | `TestSameKeyInParallel` |
