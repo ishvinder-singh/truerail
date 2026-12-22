@@ -34,17 +34,14 @@ func (q *Queries) CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempo
 	return err
 }
 
-const deleteOldIdempotencyKeys = `-- name: DeleteOldIdempotencyKeys :execrows
+const deleteOldIdempotencyKeys = `-- name: DeleteOldIdempotencyKeys :exec
 DELETE FROM idempotency_keys
 WHERE created_at < now() - make_interval(secs => $1)
 `
 
-func (q *Queries) DeleteOldIdempotencyKeys(ctx context.Context, retentionSeconds float64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOldIdempotencyKeys, retentionSeconds)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteOldIdempotencyKeys(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteOldIdempotencyKeys, retentionSeconds)
+	return err
 }
 
 const getIdempotencyKey = `-- name: GetIdempotencyKey :one

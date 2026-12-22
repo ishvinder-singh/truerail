@@ -105,3 +105,11 @@ INSERT INTO provider_webhook_events (provider, event_id, reference, matched)
 VALUES (@provider, @event_id, @reference::uuid,
         EXISTS (SELECT FROM provider_operations o WHERE o.id = @reference::uuid AND o.provider = @provider))
 ON CONFLICT DO NOTHING;
+
+-- name: DeleteOldWebhookDeliveries :exec
+-- A disabled endpoint keeps its pending deliveries until it is enabled again.
+DELETE FROM webhook_deliveries
+WHERE created_at < now() - make_interval(secs => @retention_seconds) AND status <> 'pending';
+
+-- name: DeleteOldProviderWebhookEvents :exec
+DELETE FROM provider_webhook_events WHERE received_at < now() - make_interval(secs => @retention_seconds);

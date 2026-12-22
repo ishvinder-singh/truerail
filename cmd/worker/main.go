@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/ishvinder-singh/truerail/internal/app"
 	"github.com/ishvinder-singh/truerail/internal/config"
-	"github.com/ishvinder-singh/truerail/internal/dbgen"
 	"github.com/ishvinder-singh/truerail/internal/events"
 	"github.com/ishvinder-singh/truerail/internal/ledger"
 	"github.com/ishvinder-singh/truerail/internal/stats"
@@ -28,11 +26,6 @@ const (
 	missingBatch       = 1000
 
 	ledgerCheckEvery = 5 * time.Minute
-
-	keyRetention = 7 * 24 * time.Hour
-	// Longer than Kafka keeps an event, so a repeated one is always recognised.
-	consumedRetention  = 30 * 24 * time.Hour
-	publishedRetention = 7 * 24 * time.Hour
 )
 
 func main() { app.Main("worker", run) }
@@ -112,11 +105,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		return 0, nil
 	})
 	start("cleanup", time.Hour, func(ctx context.Context) (int, error) {
-		q := dbgen.New(core.Pool)
-		_, keys := q.DeleteOldIdempotencyKeys(ctx, keyRetention.Seconds())
-		_, consumed := q.DeleteConsumedEvents(ctx, consumedRetention.Seconds())
-		_, published := q.DeletePublishedEvents(ctx, publishedRetention.Seconds())
-		return 0, errors.Join(keys, consumed, published)
+		return 0, app.Cleanup(ctx, core.Pool)
 	})
 	err = app.ServeOps(ctx, opsAddress, log)
 	stop()

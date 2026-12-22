@@ -12,13 +12,13 @@ LIMIT @batch_size;
 -- name: MarkEventsPublished :exec
 UPDATE outbox_events SET published_at = now() WHERE id = ANY (@ids::uuid[]);
 
--- name: DeletePublishedEvents :execrows
+-- name: DeletePublishedEvents :exec
 DELETE FROM outbox_events WHERE published_at < now() - make_interval(secs => @retention_seconds);
 
 -- name: InsertConsumedEvent :execrows
 INSERT INTO consumed_events (consumer, event_id) VALUES (@consumer, @event_id) ON CONFLICT DO NOTHING;
 
--- name: DeleteConsumedEvents :execrows
+-- name: DeleteConsumedEvents :exec
 DELETE FROM consumed_events WHERE consumed_at < now() - make_interval(secs => @retention_seconds);
 
 -- name: AddDailyStats :exec

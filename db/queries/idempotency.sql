@@ -13,6 +13,6 @@ UPDATE idempotency_keys
 SET response_status = @response_status, response_body = @response_body
 WHERE merchant_id = @merchant_id AND key = @key AND response_status IS NULL;
 
--- name: DeleteOldIdempotencyKeys :execrows
+-- name: DeleteOldIdempotencyKeys :exec
 DELETE FROM idempotency_keys
 WHERE created_at < now() - make_interval(secs => @retention_seconds);

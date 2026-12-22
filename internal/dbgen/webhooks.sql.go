@@ -112,6 +112,26 @@ func (q *Queries) ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDe
 	return items, nil
 }
 
+const deleteOldProviderWebhookEvents = `-- name: DeleteOldProviderWebhookEvents :exec
+DELETE FROM provider_webhook_events WHERE received_at < now() - make_interval(secs => $1)
+`
+
+func (q *Queries) DeleteOldProviderWebhookEvents(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteOldProviderWebhookEvents, retentionSeconds)
+	return err
+}
+
+const deleteOldWebhookDeliveries = `-- name: DeleteOldWebhookDeliveries :exec
+DELETE FROM webhook_deliveries
+WHERE created_at < now() - make_interval(secs => $1) AND status <> 'pending'
+`
+
+// A disabled endpoint keeps its pending deliveries until it is enabled again.
+func (q *Queries) DeleteOldWebhookDeliveries(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteOldWebhookDeliveries, retentionSeconds)
+	return err
+}
+
 const deleteWebhookEndpoint = `-- name: DeleteWebhookEndpoint :execrows
 UPDATE webhook_endpoints SET deleted_at = now()
 WHERE id = $1 AND merchant_id = $2 AND deleted_at IS NULL

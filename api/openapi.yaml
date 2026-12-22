@@ -316,6 +316,7 @@ paths:
       tags: [Webhooks]
       operationId: listWebhookDeliveries
       summary: List deliveries, newest first
+      description: Truerail deletes a finished delivery 30 days after its creation.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/StartingAfter"

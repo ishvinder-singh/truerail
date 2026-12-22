@@ -53,28 +53,22 @@ func (q *Queries) AddDailyStats(ctx context.Context, arg AddDailyStatsParams) er
 	return err
 }
 
-const deleteConsumedEvents = `-- name: DeleteConsumedEvents :execrows
+const deleteConsumedEvents = `-- name: DeleteConsumedEvents :exec
 DELETE FROM consumed_events WHERE consumed_at < now() - make_interval(secs => $1)
 `
 
-func (q *Queries) DeleteConsumedEvents(ctx context.Context, retentionSeconds float64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteConsumedEvents, retentionSeconds)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteConsumedEvents(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteConsumedEvents, retentionSeconds)
+	return err
 }
 
-const deletePublishedEvents = `-- name: DeletePublishedEvents :execrows
+const deletePublishedEvents = `-- name: DeletePublishedEvents :exec
 DELETE FROM outbox_events WHERE published_at < now() - make_interval(secs => $1)
 `
 
-func (q *Queries) DeletePublishedEvents(ctx context.Context, retentionSeconds float64) (int64, error) {
-	result, err := q.db.Exec(ctx, deletePublishedEvents, retentionSeconds)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeletePublishedEvents(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deletePublishedEvents, retentionSeconds)
+	return err
 }
 
 const insertConsumedEvent = `-- name: InsertConsumedEvent :execrows
