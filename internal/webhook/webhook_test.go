@@ -1,6 +1,7 @@
 package webhook_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	standardwebhooks "github.com/standard-webhooks/standard-webhooks/libraries/go"
 
+	"github.com/ishvinder-singh/truerail/internal/app"
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
 	"github.com/ishvinder-singh/truerail/internal/events"
 	"github.com/ishvinder-singh/truerail/internal/testkit"
@@ -115,7 +117,7 @@ func (f *fixture) fanOut(t *testing.T, id uuid.UUID) {
 
 func (f *fixture) send(t *testing.T, want int) {
 	t.Helper()
-	if n, err := f.service.SendDue(t.Context(), 100); err != nil || n != want {
+	if n, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); err != nil || n != want {
 		t.Fatalf("claimed %d deliveries, %v, want %d", n, err, want)
 	}
 }
@@ -281,7 +283,7 @@ func TestDeliveryIsClaimedOnce(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for {
-				n, err := f.service.SendDue(t.Context(), 5)
+				n, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 5))
 				if err != nil {
 					t.Error(err)
 				}
@@ -294,6 +296,50 @@ func TestDeliveryIsClaimedOnce(t *testing.T) {
 	wg.Wait()
 	if n := len(target.all()); n != 40 {
 		t.Errorf("40 deliveries caused %d requests", n)
+	}
+}
+
+func TestHangingEndpointDoesNotDelayOthers(t *testing.T) {
+	f := newFixture(t, nil)
+	hanging := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server notices that the client left only after it has read the body.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hanging.Close)
+	healthy := newReceiver(t)
+	f.create(t, hanging.URL)
+	for range 40 {
+		f.fanOut(t, uuid.New())
+	}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_endpoints SET enabled = false"); err != nil {
+		t.Fatal(err)
+	}
+	f.create(t, healthy.URL)
+	for range 200 {
+		f.fanOut(t, uuid.New())
+	}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_endpoints SET enabled = true"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	var worker sync.WaitGroup
+	defer func() {
+		stop()
+		hanging.CloseClientConnections()
+		worker.Wait()
+	}()
+	started := time.Now()
+	worker.Go(func() {
+		app.Work(ctx, slog.New(slog.DiscardHandler), "webhooks", 50, 20*time.Millisecond, f.service.ClaimDue)
+	})
+	for len(healthy.all()) < 200 && time.Since(started) < 30*time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The hanging requests end after 5 seconds.
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("200 deliveries took %v while another endpoint hung", took)
 	}
 }
 
@@ -393,13 +439,13 @@ func TestDeliverySurvivesEveryFailedStatement(t *testing.T) {
 	f.create(t, hooks.URL)
 	f.faults.EachStatement(t, func() func() error {
 		f.fanOut(t, uuid.New())
-		return func() error { _, err := f.service.SendDue(t.Context(), 100); return err }
+		return func() error { _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); return err }
 	}, func(func() error, string, error) {
 		// The lease of a delivery whose result was lost runs out.
 		if _, err := f.pool.Exec(t.Context(), "UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.service.SendDue(t.Context(), 100); err != nil {
+		if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); err != nil {
 			t.Fatal(err)
 		}
 		for _, d := range f.deliveries(t) {

@@ -481,7 +481,7 @@ func (f *fixture) lostRefund(t *testing.T) (dbgen.Refund, dbgen.ListExceptionsRo
 	refund := f.refund(t, p, 500)
 	for range 3 {
 		time.Sleep(15 * time.Millisecond)
-		if _, err := f.alpha.RunDue(t.Context(), 10); err != nil {
+		if _, err := testkit.RunJobs(f.alpha.ClaimDue(t.Context(), 10)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -531,7 +531,7 @@ func TestAdminSettlesAVoid(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "the void needs an admin", func() bool {
-		if _, err := unreachable.RunDue(t.Context(), 10); err != nil {
+		if _, err := testkit.RunJobs(unreachable.ClaimDue(t.Context(), 10)); err != nil {
 			t.Fatal(err)
 		}
 		return len(f.exceptions(t, "open")) == 1

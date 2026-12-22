@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"sync"
 	"time"
 	"uuid"
 
@@ -208,25 +207,24 @@ func (s *Service) backoff(attempts int32) time.Duration {
 	return delay/2 + rand.N(delay/2+1) //nolint:gosec // Jitter needs no secure source.
 }
 
-// RunDue claims operations that need work and processes them. It returns how many
-// it claimed.
-func (s *Service) RunDue(ctx context.Context, batch int32) (int, error) {
+// ClaimDue claims up to limit operations that need work. Each job handles one of them
+// and must start at once, because the claim expires.
+func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
 	claimed, err := dbgen.New(s.pool).ClaimOperations(ctx, dbgen.ClaimOperationsParams{
-		BatchSize: batch, LeaseSeconds: s.config.StaleAfter.Seconds(),
+		BatchSize: limit, LeaseSeconds: s.config.StaleAfter.Seconds(),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("claim operations: %w", err)
+		return nil, fmt.Errorf("claim operations: %w", err)
 	}
-	var wg sync.WaitGroup
+	jobs := make([]func(), 0, len(claimed))
 	for _, c := range claimed {
-		wg.Go(func() {
+		jobs = append(jobs, func() {
 			if err := s.runClaimed(ctx, c); err != nil && !errors.Is(err, context.Canceled) {
 				s.log.ErrorContext(ctx, "operation failed", "operation", c.ID, "error", err)
 			}
 		})
 	}
-	wg.Wait()
-	return len(claimed), nil
+	return jobs, nil
 }
 
 func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsRow) (err error) {

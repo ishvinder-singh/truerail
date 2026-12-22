@@ -120,7 +120,7 @@ func TestProviderWebhookResolvesPayment(t *testing.T) {
 		created := f.post(t, key, "/v1/payments", `{"amount":500,"currency":"EUR","payment_token":"`+token+`"}`).want(t, 201, "")
 		path := "/v1/payments/" + created.text(t, "id")
 		testkit.Eventually(t, token+" is resolved", func() bool {
-			if _, err := f.payments.RunDue(t.Context(), 10); err != nil {
+			if _, err := testkit.RunJobs(f.payments.ClaimDue(t.Context(), 10)); err != nil {
 				t.Fatal(err)
 			}
 			return f.call(t, key, "GET", path, "").text(t, "status") == want

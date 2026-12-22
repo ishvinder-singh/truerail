@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -39,6 +40,47 @@ func TestLoopWaitsOnlyWithoutWork(t *testing.T) {
 			if runs[i] != want[i] {
 				t.Errorf("run %d after %s, want %s", i, runs[i], want[i])
 			}
+		}
+	})
+}
+
+func TestSlowJobDelaysNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const size, short = 3, 9
+		ctx, stop := context.WithCancel(t.Context())
+		started := time.Now()
+		var running, finished atomic.Int64
+		job := func(d time.Duration) func() {
+			return func() {
+				if n := running.Add(1); n > size {
+					t.Errorf("%d jobs run at once, want %d at most", n, size)
+				}
+				time.Sleep(d)
+				running.Add(-1)
+				if finished.Add(1) == short {
+					// Two workers share the short jobs, and the third is still busy.
+					if took := time.Since(started); took != 5*time.Second {
+						t.Errorf("the short jobs took %s, want 5s", took)
+					}
+					stop()
+				}
+			}
+		}
+		jobs := []func(){job(time.Hour)}
+		for range short {
+			jobs = append(jobs, job(time.Second))
+		}
+		app.Work(ctx, slog.New(slog.DiscardHandler), "test", size, time.Minute, func(_ context.Context, limit int32) ([]func(), error) {
+			if free := size - running.Load(); int64(limit) > free {
+				t.Errorf("claimed up to %d jobs with %d free places", limit, free)
+			}
+			n := min(int(limit), len(jobs))
+			claimed := jobs[:n]
+			jobs = jobs[n:]
+			return claimed, nil
+		})
+		if finished.Load() != short+1 {
+			t.Errorf("Work returned after %d jobs, want %d", finished.Load(), short+1)
 		}
 	})
 }

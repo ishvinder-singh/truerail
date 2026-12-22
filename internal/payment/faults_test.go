@@ -8,6 +8,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/idempotency"
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/provider"
+	"github.com/ishvinder-singh/truerail/internal/testkit"
 )
 
 // TestEveryStatementCanFail breaks each SQL statement of each action once. Whatever
@@ -106,7 +107,7 @@ func resolve(token string) func(*testing.T, *fixture) func() error {
 	return func(t *testing.T, f *fixture) func() error {
 		f.create(t, token, payment.CaptureAutomatic)
 		f.exec(t, "UPDATE provider_operations SET next_run_at = now() WHERE next_run_at IS NOT NULL")
-		return func() error { _, err := f.service.RunDue(t.Context(), 100); return err }
+		return func() error { _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); return err }
 	}
 }
 

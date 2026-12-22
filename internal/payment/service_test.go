@@ -130,7 +130,7 @@ func (f *fixture) create(t *testing.T, token, captureMethod string) dbgen.Paymen
 func (f *fixture) settle(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
-		if _, err := f.service.RunDue(t.Context(), 100); err != nil {
+		if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); err != nil {
 			t.Fatal(err)
 		}
 		var scheduled int
@@ -370,7 +370,7 @@ func TestLostRefundAtBravoStaysPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if _, err := f.service.RunDue(t.Context(), 10); err != nil {
+		if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 10)); err != nil {
 			t.Fatal(err)
 		}
 	}

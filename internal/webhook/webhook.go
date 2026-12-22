@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 	"uuid"
 
@@ -187,25 +186,25 @@ func (s *Service) FanOut(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	return nil
 }
 
-// SendDue claims deliveries that are due and sends them. It returns how many it claimed.
-func (s *Service) SendDue(ctx context.Context, batch int32) (int, error) {
+// ClaimDue claims up to limit deliveries that are due. Each job sends one of them and
+// must start at once, because the claim expires.
+func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
 	claimed, err := dbgen.New(s.pool).ClaimWebhookDeliveries(ctx, dbgen.ClaimWebhookDeliveriesParams{
-		BatchSize: batch, LeaseSeconds: claimLease.Seconds(),
+		BatchSize: limit, LeaseSeconds: claimLease.Seconds(),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("claim webhook deliveries: %w", err)
+		return nil, fmt.Errorf("claim webhook deliveries: %w", err)
 	}
-	var wg sync.WaitGroup
+	jobs := make([]func(), 0, len(claimed))
 	for _, delivery := range claimed {
-		wg.Go(func() {
+		jobs = append(jobs, func() {
 			// Finish and record a request that has started, even during shutdown.
 			if err := s.deliver(context.WithoutCancel(ctx), delivery); err != nil {
 				s.log.ErrorContext(ctx, "webhook delivery failed", "delivery", delivery.ID, "error", err)
 			}
 		})
 	}
-	wg.Wait()
-	return len(claimed), nil
+	return jobs, nil
 }
 
 func (s *Service) deliver(ctx context.Context, d dbgen.ClaimWebhookDeliveriesRow) error {

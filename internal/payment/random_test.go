@@ -10,6 +10,7 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/ledger"
 	"github.com/ishvinder-singh/truerail/internal/payment"
 	"github.com/ishvinder-singh/truerail/internal/provider"
+	"github.com/ishvinder-singh/truerail/internal/testkit"
 )
 
 // TestRandomActionsInParallel captures, cancels and refunds the same payments from
@@ -48,7 +49,7 @@ func TestRandomActionsInParallel(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := f.service.RunDue(t.Context(), 10); err != nil {
+				if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 10)); err != nil {
 					t.Error(err)
 				}
 			}

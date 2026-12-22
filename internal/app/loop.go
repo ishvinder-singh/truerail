@@ -31,6 +31,32 @@ func Loop(ctx context.Context, log *slog.Logger, name string, interval time.Dura
 	}
 }
 
+// Work runs the jobs that claim returns, at most size at a time, until ctx ends. It
+// claims only as many jobs as it can start at once, so a slow job delays no other one.
+func Work(ctx context.Context, log *slog.Logger, name string, size int, interval time.Duration, claim func(ctx context.Context, limit int32) ([]func(), error)) {
+	var running sync.WaitGroup
+	defer running.Wait()
+	busy := make(chan struct{}, size)
+	Loop(ctx, log, name, interval, func(ctx context.Context) (int, error) {
+		// Wait for a free place. It stays free, because only this function takes places.
+		select {
+		case <-ctx.Done():
+			return 0, nil
+		case busy <- struct{}{}:
+			<-busy
+		}
+		jobs, err := claim(ctx, int32(size-len(busy))) //nolint:gosec // A small constant limits it.
+		for _, job := range jobs {
+			busy <- struct{}{}
+			running.Go(func() {
+				defer func() { <-busy }()
+				job()
+			})
+		}
+		return len(jobs), err
+	})
+}
+
 // RunAll runs every task until ctx ends. If one fails, it stops the others.
 func RunAll(ctx context.Context, tasks ...func(context.Context) error) error {
 	ctx, stop := context.WithCancel(ctx)

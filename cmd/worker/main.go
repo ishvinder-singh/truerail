@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	operationBatch     = 50
+	operationWorkers   = 50
+	deliveryWorkers    = 50
 	authorizationBatch = 100
-	deliveryBatch      = 50
 	settlementBatch    = 20
 	missingBatch       = 1000
 
@@ -86,14 +86,14 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	start := func(name string, interval time.Duration, task func(context.Context) (int, error)) {
 		wg.Go(func() { app.Loop(ctx, log, name, interval, task) })
 	}
-	start("operations", 200*time.Millisecond, func(ctx context.Context) (int, error) {
-		return core.Payments.RunDue(ctx, operationBatch)
+	wg.Go(func() {
+		app.Work(ctx, log, "operations", operationWorkers, 200*time.Millisecond, core.Payments.ClaimDue)
+	})
+	wg.Go(func() {
+		app.Work(ctx, log, "webhooks", deliveryWorkers, 200*time.Millisecond, core.Webhooks.ClaimDue)
 	})
 	start("expired authorizations", time.Minute, func(ctx context.Context) (int, error) {
 		return core.Payments.VoidExpiredAuthorizations(ctx, authorizationBatch)
-	})
-	start("webhooks", 200*time.Millisecond, func(ctx context.Context) (int, error) {
-		return core.Webhooks.SendDue(ctx, deliveryBatch)
 	})
 	start("settlement rows", time.Second, func(ctx context.Context) (int, error) {
 		return core.Recon.ProcessPending(ctx, settlementBatch)
