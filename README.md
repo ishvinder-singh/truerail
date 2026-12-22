@@ -34,11 +34,11 @@ sequenceDiagram
 
 | Test | Result |
 |---|---|
-| `make chaos`: 10,000 payments with 15% faults while each container in turn gets SIGKILL, PostgreSQL included | 20 kills in 91 s. The test, acting as an admin, settled 13 lost `bravo` refunds with the provider's answer. Then the ledger matched the providers' records to the cent, no payment existed twice, and the merchant had all 6,781 events |
-| Every SQL statement fails once, in 13 payment actions, 30 endpoints and 8 reconciliation steps | A repeated request always finished the work with correct books |
-| `make load`: 300 payments per second on a laptop (Apple M4), simulator and databases included | p50 9.7 ms, p95 18.8 ms, p99 25.9 ms, no errors |
-| The same load on one merchant | p95 20.5 ms |
-| 1,000 payments per second offered | It levels off at about 450 per second. Requests wait for seconds, but none fail. The laptop's CPU is 97% busy at that point, and turning off synchronous commits changes the rate by 4% |
+| `make chaos`: 10,000 payments with 15% faults while each container in turn gets SIGKILL, PostgreSQL included | 20 kills in 91 s. The test, acting as an admin, settled 12 lost `bravo` refunds with the provider's answer. Then the ledger matched the providers' records to the cent, no payment existed twice, and the merchant had all 6,780 events |
+| Every SQL statement fails once, in 14 payment actions, 30 endpoints and 8 reconciliation steps | A repeated request always finished the work with correct books |
+| `make load`: 300 payments per second on a laptop (Apple M4), simulator and databases included | Three runs: p50 8.5 to 9.5 ms, p95 17 to 21 ms, p99 24 to 57 ms, no errors |
+| The same load on one merchant | p95 21 ms in one run. In another, p95 rose to 1.6 s and the load generator skipped 241 of 13,549 payments. The cause is unknown |
+| 1,000 payments per second offered | It levels off at 505 to 536 per second in three runs and at 364 in a fourth. Requests wait for seconds, but none fail. The laptop's CPU is 91 to 96% busy at that point, and turning off synchronous commits adds 9% |
 | `make cover` | 91% of statements, 96% in `payment`, 98% in `ledger` |
 
 ## Run it
