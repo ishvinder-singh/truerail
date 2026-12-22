@@ -172,37 +172,42 @@ func (s *Service) Cancel(ctx context.Context, r idempotency.Request, id uuid.UUI
 	})
 }
 
-// VoidExpiredAuthorizations releases holds that the merchant never captured.
+// VoidExpiredAuthorizations releases holds that the merchant never captured. A payment
+// that fails does not keep the others from being processed.
 func (s *Service) VoidExpiredAuthorizations(ctx context.Context, batch int32) (int, error) {
 	ids, err := dbgen.New(s.pool).ListExpiredAuthorizations(ctx, batch)
 	if err != nil {
 		return 0, fmt.Errorf("list expired authorizations: %w", err)
 	}
+	var failures []error
 	for _, id := range ids {
-		err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			q := dbgen.New(tx)
-			row, err := q.LockPayment(ctx, id)
-			if err != nil {
-				return fmt.Errorf("lock payment: %w", err)
-			}
-			if row.Payment.Status != StatusAuthorized {
-				return nil
-			}
-			p, err := withOperations(ctx, q, row.Payment, row.Expired)
-			if err != nil {
-				return err
-			}
-			if p.Payment, err = s.setStatus(ctx, q, p.Payment, StatusVoidPending, "authorization_expired"); err != nil {
-				return err
-			}
-			_, _, err = s.advance(ctx, q, tx, p, advanceOptions{available: allAvailable})
-			return err
-		})
-		if err != nil {
-			return 0, err
+		if err := s.voidExpired(ctx, id); err != nil {
+			failures = append(failures, fmt.Errorf("payment %s: %w", id, err))
 		}
 	}
-	return len(ids), nil
+	return len(ids) - len(failures), errors.Join(failures...)
+}
+
+func (s *Service) voidExpired(ctx context.Context, id uuid.UUID) error {
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		row, err := q.LockPayment(ctx, id)
+		if err != nil {
+			return fmt.Errorf("lock payment: %w", err)
+		}
+		if row.Payment.Status != StatusAuthorized {
+			return nil
+		}
+		p, err := withOperations(ctx, q, row.Payment, row.Expired)
+		if err != nil {
+			return err
+		}
+		if p.Payment, err = s.setStatus(ctx, q, p.Payment, StatusVoidPending, "authorization_expired"); err != nil {
+			return err
+		}
+		_, _, err = s.advance(ctx, q, tx, p, advanceOptions{available: allAvailable})
+		return err
+	})
 }
 
 // lockedPayment is a payment whose row stays locked until the transaction ends. Its

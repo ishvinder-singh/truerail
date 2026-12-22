@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ishvinder-singh/truerail/internal/dbgen"
@@ -313,6 +315,33 @@ func TestExpiredAuthorizationIsVoided(t *testing.T) {
 	f.settle(t)
 	wantPayment(t, f.get(t, p.ID), payment.StatusCancelled, "alpha", "")
 	f.checkBooks(t)
+}
+
+func TestOneFailureDoesNotKeepOtherAuthorizations(t *testing.T) {
+	f := newFixture(t)
+	broken := f.create(t, "tok_ok", payment.CaptureManual)
+	healthy := f.create(t, "tok_ok", payment.CaptureManual)
+	if _, err := f.db.App.Exec(t.Context(), "UPDATE payments SET authorization_expires_at = created_at"); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := pgx.Connect(t.Context(), f.db.OwnerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(t.Context()) }()
+	if _, err := owner.Exec(t.Context(), `
+		CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken payment'; END $$;
+		CREATE TRIGGER fail BEFORE UPDATE ON payments FOR EACH ROW WHEN (OLD.id = '`+broken.ID.String()+`') EXECUTE FUNCTION fail()`); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.service.VoidExpiredAuthorizations(t.Context(), 10)
+	if err == nil || !strings.Contains(err.Error(), "broken payment") || n != 1 {
+		t.Errorf("voided %d authorizations, error %v, want 1 and the error of the broken payment", n, err)
+	}
+	f.settle(t)
+	wantPayment(t, f.get(t, healthy.ID), payment.StatusCancelled, "alpha", "")
+	wantPayment(t, f.get(t, broken.ID), payment.StatusAuthorized, "alpha", "")
 }
 
 func TestRefunds(t *testing.T) {
