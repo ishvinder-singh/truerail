@@ -28,9 +28,10 @@ type Config struct {
 }
 
 type Server struct {
-	config Config
-	engine *engine
-	log    *slog.Logger
+	config   Config
+	engine   *engine
+	log      *slog.Logger
+	notifier *http.Client
 	// background runs late operations and notifications.
 	background *tasks
 
@@ -43,7 +44,14 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, log *slog.Logge
 	if err != nil {
 		return nil, err
 	}
-	return &Server{config: config, engine: engine, log: log, background: newTasks()}, nil
+	// By default, only two connections per host stay open. Under load, almost every
+	// notification would then open a new one, until no port is free.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 64
+	return &Server{
+		config: config, engine: engine, log: log, background: newTasks(),
+		notifier: &http.Client{Transport: transport},
+	}, nil
 }
 
 // Wait blocks until every late operation and notification is done.

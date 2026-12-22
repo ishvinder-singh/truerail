@@ -54,7 +54,7 @@ func (s *Server) sendNotification(ctx context.Context, provider string, body []b
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Provider-Signature", Sign(s.config.WebhookSecret, body, time.Now()))
-	response, err := http.DefaultClient.Do(request)
+	response, err := s.notifier.Do(request)
 	if err != nil {
 		return fmt.Errorf("send notification: %w", err)
 	}
