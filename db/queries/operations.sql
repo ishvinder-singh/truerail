@@ -55,8 +55,9 @@ RETURNING sqlc.embed(o), p.payment_token, t.provider_transaction_id AS target_tr
 UPDATE provider_operations
 SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => sqlc.narg(run_in_seconds)::float8)
--- See UpdateOperation for the last condition.
-WHERE id = @id AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp();
+-- See UpdateOperation for the last condition. Without coalesce, PostgreSQL may read the
+-- whole index of waiting operations instead of using the primary key.
+WHERE id = @id AND state NOT IN ('pending', 'unknown') AND coalesce(next_run_at > clock_timestamp(), false);
 
 -- name: RunOperationNow :exec
 UPDATE provider_operations
@@ -72,5 +73,5 @@ WHERE o.id = @id AND o.state = 'unknown'
 -- name: ClearNextRun :exec
 UPDATE provider_operations
 SET next_run_at = NULL
--- See UpdateOperation for the last condition.
-WHERE id = @id AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp();
+-- See ScheduleFollowUp for the last condition.
+WHERE id = @id AND state NOT IN ('pending', 'unknown') AND coalesce(next_run_at > clock_timestamp(), false);

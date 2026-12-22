@@ -1,11 +1,15 @@
 package testkit
 
 import (
+	"errors"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ishvinder-singh/truerail/internal/dbgen"
 )
 
 // NewMerchant inserts a merchant without currencies.
@@ -40,4 +44,22 @@ func Eventually(t testing.TB, what string, done func() bool) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// RowsRead returns how many rows of table PostgreSQL reads for action. Unlike the time,
+// this does not depend on the machine.
+func RowsRead(t testing.TB, pool *pgxpool.Pool, table string, action func(*dbgen.Queries) error) int {
+	t.Helper()
+	var before, after int
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		const counter = "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relname = $1"
+		return errors.Join(
+			tx.QueryRow(t.Context(), counter, table).Scan(&before),
+			action(dbgen.New(tx)),
+			tx.QueryRow(t.Context(), counter, table).Scan(&after),
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return after - before
 }

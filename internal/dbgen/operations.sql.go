@@ -94,10 +94,10 @@ func (q *Queries) ClaimOperations(ctx context.Context, arg ClaimOperationsParams
 const clearNextRun = `-- name: ClearNextRun :exec
 UPDATE provider_operations
 SET next_run_at = NULL
-WHERE id = $1 AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp()
+WHERE id = $1 AND state NOT IN ('pending', 'unknown') AND coalesce(next_run_at > clock_timestamp(), false)
 `
 
-// See UpdateOperation for the last condition.
+// See ScheduleFollowUp for the last condition.
 func (q *Queries) ClearNextRun(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, clearNextRun, id)
 	return err
@@ -273,7 +273,7 @@ const scheduleFollowUp = `-- name: ScheduleFollowUp :exec
 UPDATE provider_operations
 SET follow_ups_left = greatest(follow_ups_left - 1, 0),
     next_run_at     = now() + make_interval(secs => $1::float8)
-WHERE id = $2 AND state NOT IN ('pending', 'unknown') AND next_run_at > clock_timestamp()
+WHERE id = $2 AND state NOT IN ('pending', 'unknown') AND coalesce(next_run_at > clock_timestamp(), false)
 `
 
 type ScheduleFollowUpParams struct {
@@ -281,7 +281,8 @@ type ScheduleFollowUpParams struct {
 	ID           uuid.UUID
 }
 
-// See UpdateOperation for the last condition.
+// See UpdateOperation for the last condition. Without coalesce, PostgreSQL may read the
+// whole index of waiting operations instead of using the primary key.
 func (q *Queries) ScheduleFollowUp(ctx context.Context, arg ScheduleFollowUpParams) error {
 	_, err := q.db.Exec(ctx, scheduleFollowUp, arg.RunInSeconds, arg.ID)
 	return err

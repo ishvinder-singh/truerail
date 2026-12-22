@@ -448,29 +448,14 @@ func TestLongQueueIsNotReadWhole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rowsRead := func(action func(*dbgen.Queries) error) int {
-		t.Helper()
-		var before, after int
-		if err := pgx.BeginFunc(t.Context(), f.pool, func(tx pgx.Tx) error {
-			const counter = "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relname = 'webhook_deliveries'"
-			return errors.Join(
-				tx.QueryRow(t.Context(), counter).Scan(&before),
-				action(dbgen.New(tx)),
-				tx.QueryRow(t.Context(), counter).Scan(&after),
-			)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return after - before
-	}
 	var claimed []dbgen.ClaimWebhookDeliveriesRow
-	if n := rowsRead(func(q *dbgen.Queries) (err error) {
+	if n := testkit.RowsRead(t, f.pool, "webhook_deliveries", func(q *dbgen.Queries) (err error) {
 		claimed, err = q.ClaimWebhookDeliveries(t.Context(), dbgen.ClaimWebhookDeliveriesParams{BatchSize: 400, LeaseSeconds: 60, EndpointLimit: 40})
 		return err
 	}); len(claimed) != 400 || n > 2000 {
 		t.Errorf("claiming %d of 20,000 deliveries read %d rows", len(claimed), n)
 	}
-	if n := rowsRead(func(q *dbgen.Queries) error {
+	if n := testkit.RowsRead(t, f.pool, "webhook_deliveries", func(q *dbgen.Queries) error {
 		return q.RecordWebhookAttempt(t.Context(), dbgen.RecordWebhookAttemptParams{ID: claimed[0].ID, Attempts: 1, Status: "delivered"})
 	}); n > 10 {
 		t.Errorf("recording one result read %d rows", n)
