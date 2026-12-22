@@ -12,6 +12,26 @@ import (
 	"uuid"
 )
 
+const addToLedgerBalance = `-- name: AddToLedgerBalance :one
+INSERT INTO ledger_balances AS b (account_id, balance)
+VALUES ($1, $2)
+ON CONFLICT (account_id) DO UPDATE
+SET balance = b.balance + excluded.balance, updated_at = now()
+RETURNING balance
+`
+
+type AddToLedgerBalanceParams struct {
+	AccountID uuid.UUID
+	Change    int64
+}
+
+func (q *Queries) AddToLedgerBalance(ctx context.Context, arg AddToLedgerBalanceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addToLedgerBalance, arg.AccountID, arg.Change)
+	var balance int64
+	err := row.Scan(&balance)
+	return balance, err
+}
+
 const ensureLedgerAccount = `-- name: EnsureLedgerAccount :exec
 INSERT INTO ledger_accounts (id, kind, owner, currency, normal_side)
 VALUES ($1, $2, $3, $4, $5)
@@ -37,56 +57,71 @@ func (q *Queries) EnsureLedgerAccount(ctx context.Context, arg EnsureLedgerAccou
 	return err
 }
 
-const ensureLedgerBalance = `-- name: EnsureLedgerBalance :exec
-INSERT INTO ledger_balances (account_id)
-VALUES ($1)
-ON CONFLICT (account_id) DO NOTHING
+const findLedgerAccounts = `-- name: FindLedgerAccounts :many
+SELECT a.id, a.kind, a.owner, a.currency
+FROM ledger_accounts a
+JOIN (SELECT unnest($1::text[]) AS kind, unnest($2::text[]) AS owner, unnest($3::text[]) AS currency) wanted
+    ON a.kind = wanted.kind AND a.owner = wanted.owner AND a.currency = wanted.currency
 `
 
-func (q *Queries) EnsureLedgerBalance(ctx context.Context, accountID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, ensureLedgerBalance, accountID)
-	return err
+type FindLedgerAccountsParams struct {
+	Kinds      []string
+	Owners     []string
+	Currencies []string
 }
 
-const getLedgerAccountID = `-- name: GetLedgerAccountID :one
-SELECT id
-FROM ledger_accounts
-WHERE kind = $1 AND owner = $2 AND currency = $3
-`
-
-type GetLedgerAccountIDParams struct {
+type FindLedgerAccountsRow struct {
+	ID       uuid.UUID
 	Kind     string
 	Owner    string
 	Currency string
 }
 
-func (q *Queries) GetLedgerAccountID(ctx context.Context, arg GetLedgerAccountIDParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getLedgerAccountID, arg.Kind, arg.Owner, arg.Currency)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+func (q *Queries) FindLedgerAccounts(ctx context.Context, arg FindLedgerAccountsParams) ([]FindLedgerAccountsRow, error) {
+	rows, err := q.db.Query(ctx, findLedgerAccounts, arg.Kinds, arg.Owners, arg.Currencies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FindLedgerAccountsRow{}
+	for rows.Next() {
+		var i FindLedgerAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Owner,
+			&i.Currency,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const insertLedgerEntry = `-- name: InsertLedgerEntry :exec
+const insertLedgerEntries = `-- name: InsertLedgerEntries :exec
 INSERT INTO ledger_entries (transaction_id, account_id, currency, side, amount)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, unnest($2::uuid[]), unnest($3::text[]), unnest($4::text[]), unnest($5::bigint[])
 `
 
-type InsertLedgerEntryParams struct {
+type InsertLedgerEntriesParams struct {
 	TransactionID uuid.UUID
-	AccountID     uuid.UUID
-	Currency      string
-	Side          string
-	Amount        int64
+	AccountIds    []uuid.UUID
+	Currencies    []string
+	Sides         []string
+	Amounts       []int64
 }
 
-func (q *Queries) InsertLedgerEntry(ctx context.Context, arg InsertLedgerEntryParams) error {
-	_, err := q.db.Exec(ctx, insertLedgerEntry,
+func (q *Queries) InsertLedgerEntries(ctx context.Context, arg InsertLedgerEntriesParams) error {
+	_, err := q.db.Exec(ctx, insertLedgerEntries,
 		arg.TransactionID,
-		arg.AccountID,
-		arg.Currency,
-		arg.Side,
-		arg.Amount,
+		arg.AccountIds,
+		arg.Currencies,
+		arg.Sides,
+		arg.Amounts,
 	)
 	return err
 }
@@ -338,36 +373,6 @@ func (q *Queries) ListMerchantLedgerEntries(ctx context.Context, arg ListMerchan
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockLedgerBalance = `-- name: LockLedgerBalance :one
-SELECT balance
-FROM ledger_balances
-WHERE account_id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockLedgerBalance(ctx context.Context, accountID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, lockLedgerBalance, accountID)
-	var balance int64
-	err := row.Scan(&balance)
-	return balance, err
-}
-
-const setLedgerBalance = `-- name: SetLedgerBalance :exec
-UPDATE ledger_balances
-SET balance = $1, updated_at = now()
-WHERE account_id = $2
-`
-
-type SetLedgerBalanceParams struct {
-	Balance   int64
-	AccountID uuid.UUID
-}
-
-func (q *Queries) SetLedgerBalance(ctx context.Context, arg SetLedgerBalanceParams) error {
-	_, err := q.db.Exec(ctx, setLedgerBalance, arg.Balance, arg.AccountID)
-	return err
 }
 
 const sumLedgerAccount = `-- name: SumLedgerAccount :one

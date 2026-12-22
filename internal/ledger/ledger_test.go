@@ -18,12 +18,8 @@ import (
 	"github.com/ishvinder-singh/truerail/internal/testkit"
 )
 
-func post(ctx context.Context, pool *pgxpool.Pool, p ledger.Posting) (posted bool, err error) {
-	err = postgres.InTx(ctx, pool, func(tx pgx.Tx) error {
-		posted, err = ledger.Post(ctx, tx, p)
-		return err
-	})
-	return posted, err
+func post(ctx context.Context, pool *pgxpool.Pool, p ledger.Posting) error {
+	return postgres.InTx(ctx, pool, func(tx pgx.Tx) error { return ledger.Post(ctx, tx, p) })
 }
 
 func capture(merchant uuid.UUID, amount, fee int64) ledger.Posting {
@@ -73,8 +69,8 @@ func TestPostMovesBalances(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
 
-	if posted, err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil || !posted {
-		t.Fatalf("post = %v, %v", posted, err)
+	if err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
+		t.Fatal(err)
 	}
 	wantBalance(t, db.App, ledger.ProviderReceivable("alpha", money.EUR), 10_000)
 	wantBalance(t, db.App, ledger.MerchantPayable(merchant, money.EUR), 9_700)
@@ -87,7 +83,7 @@ func TestPostOmitsZeroEntries(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
 
-	if _, err := post(t.Context(), db.App, capture(merchant, 10, 10)); err != nil {
+	if err := post(t.Context(), db.App, capture(merchant, 10, 10)); err != nil {
 		t.Fatal(err)
 	}
 	wantBalance(t, db.App, ledger.MerchantPayable(merchant, money.EUR), 0)
@@ -100,27 +96,18 @@ func TestPostSameEventTwice(t *testing.T) {
 	event := capture(merchant, 10_000, 300)
 
 	var wg sync.WaitGroup
-	results := make(chan bool, 10)
 	for range 10 {
 		wg.Go(func() {
-			posted, err := post(t.Context(), db.App, event)
-			if err != nil {
+			if err := post(t.Context(), db.App, event); err != nil {
 				t.Error(err)
 			}
-			results <- posted
 		})
 	}
 	wg.Wait()
-	close(results)
 
-	count := 0
-	for posted := range results {
-		if posted {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Errorf("event posted %d times, want 1", count)
+	var count int
+	if err := db.App.QueryRow(t.Context(), "SELECT count(*) FROM ledger_transactions").Scan(&count); err != nil || count != 1 {
+		t.Errorf("event posted %d times, %v, want 1", count, err)
 	}
 	wantBalance(t, db.App, ledger.MerchantPayable(merchant, money.EUR), 9_700)
 	wantIntegrity(t, db.App)
@@ -149,7 +136,7 @@ func TestPostRejectsInvalid(t *testing.T) {
 	}
 	for name, entries := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := post(t.Context(), db.App, ledger.Posting{
+			err := post(t.Context(), db.App, ledger.Posting{
 				SourceType: "test", SourceID: uuid.New(), Kind: "test", Entries: entries,
 			})
 			if !errors.Is(err, ledger.ErrInvalidPosting) {
@@ -158,7 +145,7 @@ func TestPostRejectsInvalid(t *testing.T) {
 		})
 	}
 	t.Run("no source", func(t *testing.T) {
-		if _, err := post(t.Context(), db.App, ledger.Posting{}); !errors.Is(err, ledger.ErrInvalidPosting) {
+		if err := post(t.Context(), db.App, ledger.Posting{}); !errors.Is(err, ledger.ErrInvalidPosting) {
 			t.Errorf("error = %v, want ErrInvalidPosting", err)
 		}
 	})
@@ -167,16 +154,16 @@ func TestPostRejectsInvalid(t *testing.T) {
 func TestFullRefundAfterFee(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
-	if _, err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
+	if err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := post(t.Context(), db.App, refund(merchant, 10_000, 0)); !errors.Is(err, ledger.ErrInsufficientBalance) {
+	if err := post(t.Context(), db.App, refund(merchant, 10_000, 0)); !errors.Is(err, ledger.ErrInsufficientBalance) {
 		t.Fatalf("refund with no negative limit: error = %v, want ErrInsufficientBalance", err)
 	}
 	wantBalance(t, db.App, ledger.MerchantPayable(merchant, money.EUR), 9_700)
 
-	if _, err := post(t.Context(), db.App, refund(merchant, 10_000, -300)); err != nil {
+	if err := post(t.Context(), db.App, refund(merchant, 10_000, -300)); err != nil {
 		t.Fatal(err)
 	}
 	wantBalance(t, db.App, ledger.MerchantPayable(merchant, money.EUR), -300)
@@ -187,7 +174,7 @@ func TestFullRefundAfterFee(t *testing.T) {
 func TestConcurrentRefundsRespectFloor(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
-	if _, err := post(t.Context(), db.App, capture(merchant, 1_000, 0)); err != nil {
+	if err := post(t.Context(), db.App, capture(merchant, 1_000, 0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -195,8 +182,7 @@ func TestConcurrentRefundsRespectFloor(t *testing.T) {
 	outcomes := make(chan error, 25)
 	for range cap(outcomes) {
 		wg.Go(func() {
-			_, err := post(t.Context(), db.App, refund(merchant, 100, 0))
-			outcomes <- err
+			outcomes <- post(t.Context(), db.App, refund(merchant, 100, 0))
 		})
 	}
 	wg.Wait()
@@ -221,7 +207,7 @@ func TestConcurrentRefundsRespectFloor(t *testing.T) {
 func TestDatabaseRejectsTampering(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
-	if _, err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
+	if err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
 		t.Fatal(err)
 	}
 	owner, err := pgxpool.New(t.Context(), db.OwnerURL)
@@ -270,7 +256,7 @@ func TestDatabaseRejectsTampering(t *testing.T) {
 func TestIntegrityReportsDrift(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()
-	if _, err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
+	if err := post(t.Context(), db.App, capture(merchant, 10_000, 300)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.App.Exec(t.Context(), "UPDATE ledger_balances SET balance = balance + 1"); err != nil {
@@ -294,13 +280,13 @@ func TestRandomPostingsStayBalanced(t *testing.T) {
 			amount := rapid.Int64Range(money.MinAmount, 50_000).Draw(rt, "amount")
 			if rapid.Bool().Draw(rt, "capture") {
 				fee := rapid.Int64Range(0, amount).Draw(rt, "fee")
-				if _, err := post(t.Context(), db.App, capture(merchant, amount, fee)); err != nil {
+				if err := post(t.Context(), db.App, capture(merchant, amount, fee)); err != nil {
 					rt.Fatal(err)
 				}
 				payable += amount - fee
 				continue
 			}
-			_, err := post(t.Context(), db.App, refund(merchant, amount, 0))
+			err := post(t.Context(), db.App, refund(merchant, amount, 0))
 			if wantErr := amount > payable; wantErr != errors.Is(err, ledger.ErrInsufficientBalance) {
 				rt.Fatalf("refund %d from %d: error = %v", amount, payable, err)
 			}

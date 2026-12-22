@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"uuid"
 
@@ -145,18 +146,17 @@ func (p Posting) validate() ([]Entry, error) {
 	return entries, nil
 }
 
-// Post writes p inside the caller's transaction. It returns false if the event was
-// already posted. The caller must roll back on error.
-func Post(ctx context.Context, tx pgx.Tx, p Posting) (bool, error) {
+// Post writes p inside the caller's transaction, which must roll back on error.
+func Post(ctx context.Context, tx pgx.Tx, p Posting) error {
 	entries, err := p.validate()
 	if err != nil {
-		return false, err
+		return err
 	}
 	q := dbgen.New(tx)
 
 	ids, err := accountIDs(ctx, q, entries)
 	if err != nil {
-		return false, err
+		return err
 	}
 	transactionID := uuid.NewV7()
 	inserted, err := q.InsertLedgerTransaction(ctx, dbgen.InsertLedgerTransactionParams{
@@ -166,26 +166,22 @@ func Post(ctx context.Context, tx pgx.Tx, p Posting) (bool, error) {
 		Kind:       p.Kind,
 	})
 	if err != nil {
-		return false, fmt.Errorf("insert ledger transaction: %w", err)
+		return fmt.Errorf("insert ledger transaction: %w", err)
 	}
 	if inserted == 0 {
-		return false, nil
+		return nil
 	}
+	rows := dbgen.InsertLedgerEntriesParams{TransactionID: transactionID}
 	for _, e := range entries {
-		if err := q.InsertLedgerEntry(ctx, dbgen.InsertLedgerEntryParams{
-			TransactionID: transactionID,
-			AccountID:     ids[e.Account],
-			Currency:      string(e.Account.Currency),
-			Side:          string(e.Side),
-			Amount:        e.Amount,
-		}); err != nil {
-			return false, fmt.Errorf("insert ledger entry: %w", err)
-		}
+		rows.AccountIds = append(rows.AccountIds, ids[e.Account])
+		rows.Currencies = append(rows.Currencies, string(e.Account.Currency))
+		rows.Sides = append(rows.Sides, string(e.Side))
+		rows.Amounts = append(rows.Amounts, e.Amount)
 	}
-	if err := applyBalances(ctx, q, entries, ids); err != nil {
-		return false, err
+	if err := q.InsertLedgerEntries(ctx, rows); err != nil {
+		return fmt.Errorf("insert ledger entries: %w", err)
 	}
-	return true, nil
+	return applyBalances(ctx, q, entries, ids)
 }
 
 // accountIDs creates missing accounts in a fixed order, so concurrent postings
@@ -196,27 +192,41 @@ func accountIDs(ctx context.Context, q *dbgen.Queries, entries []Entry) (map[Acc
 		accounts = append(accounts, e.Account)
 	}
 	slices.SortFunc(accounts, Account.compare)
+	accounts = slices.Compact(accounts)
 
+	ids, err := findAccounts(ctx, q, accounts)
+	if err != nil || len(ids) == len(accounts) {
+		return ids, err
+	}
+	for _, a := range accounts {
+		if _, found := ids[a]; found {
+			continue
+		}
+		if err := q.EnsureLedgerAccount(ctx, dbgen.EnsureLedgerAccountParams{
+			ID: uuid.NewV7(), Kind: string(a.Kind), Owner: a.Owner, Currency: string(a.Currency),
+			NormalSide: string(a.Kind.normalSide()),
+		}); err != nil {
+			return nil, fmt.Errorf("create ledger account: %w", err)
+		}
+	}
+	// Another transaction may have created some of them, with other IDs.
+	return findAccounts(ctx, q, accounts)
+}
+
+func findAccounts(ctx context.Context, q *dbgen.Queries, accounts []Account) (map[Account]uuid.UUID, error) {
+	var wanted dbgen.FindLedgerAccountsParams
+	for _, a := range accounts {
+		wanted.Kinds = append(wanted.Kinds, string(a.Kind))
+		wanted.Owners = append(wanted.Owners, a.Owner)
+		wanted.Currencies = append(wanted.Currencies, string(a.Currency))
+	}
+	rows, err := q.FindLedgerAccounts(ctx, wanted)
+	if err != nil {
+		return nil, fmt.Errorf("find ledger accounts: %w", err)
+	}
 	ids := make(map[Account]uuid.UUID, len(accounts))
-	for _, a := range slices.Compact(accounts) {
-		key := dbgen.GetLedgerAccountIDParams{Kind: string(a.Kind), Owner: a.Owner, Currency: string(a.Currency)}
-		id, err := q.GetLedgerAccountID(ctx, key)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if err := q.EnsureLedgerAccount(ctx, dbgen.EnsureLedgerAccountParams{
-				ID:         uuid.NewV7(),
-				Kind:       key.Kind,
-				Owner:      key.Owner,
-				Currency:   key.Currency,
-				NormalSide: string(a.Kind.normalSide()),
-			}); err != nil {
-				return nil, fmt.Errorf("create ledger account: %w", err)
-			}
-			id, err = q.GetLedgerAccountID(ctx, key)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("find ledger account: %w", err)
-		}
-		ids[a] = id
+	for _, r := range rows {
+		ids[Account{Kind: AccountKind(r.Kind), Owner: r.Owner, Currency: money.Currency(r.Currency)}] = r.ID
 	}
 	return ids, nil
 }
@@ -247,29 +257,17 @@ func applyBalances(ctx context.Context, q *dbgen.Queries, entries []Entry, ids m
 			change.floors = append(change.floors, *e.Floor)
 		}
 	}
-	changes := make([]*balanceChange, 0, len(byAccount))
-	for _, change := range byAccount {
-		changes = append(changes, change)
-	}
 	// Every posting locks balances in ID order, which rules out deadlocks between them.
-	slices.SortFunc(changes, func(a, b *balanceChange) int { return bytes.Compare(a.id[:], b.id[:]) })
-
-	for _, change := range changes {
-		if err := q.EnsureLedgerBalance(ctx, change.id); err != nil {
-			return fmt.Errorf("create ledger balance: %w", err)
-		}
-		current, err := q.LockLedgerBalance(ctx, change.id)
+	inOrder := slices.SortedFunc(maps.Values(byAccount), func(a, b *balanceChange) int { return bytes.Compare(a.id[:], b.id[:]) })
+	for _, change := range inOrder {
+		balance, err := q.AddToLedgerBalance(ctx, dbgen.AddToLedgerBalanceParams{AccountID: change.id, Change: change.delta})
 		if err != nil {
-			return fmt.Errorf("lock ledger balance: %w", err)
-		}
-		next := current + change.delta
-		for _, floor := range change.floors {
-			if next < floor {
-				return fmt.Errorf("%w: %d would fall below %d", ErrInsufficientBalance, next, floor)
-			}
-		}
-		if err := q.SetLedgerBalance(ctx, dbgen.SetLedgerBalanceParams{AccountID: change.id, Balance: next}); err != nil {
 			return fmt.Errorf("update ledger balance: %w", err)
+		}
+		for _, floor := range change.floors {
+			if balance < floor {
+				return fmt.Errorf("%w: %d would fall below %d", ErrInsufficientBalance, balance, floor)
+			}
 		}
 	}
 	return nil

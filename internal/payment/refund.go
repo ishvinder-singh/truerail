@@ -99,14 +99,13 @@ func reserveRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, r dbgen.Ref
 		return fmt.Errorf("read merchant limits: %w", err)
 	}
 	currency := money.Currency(r.Currency)
-	_, err = ledger.Post(ctx, tx, ledger.Posting{
+	return ledger.Post(ctx, tx, ledger.Posting{
 		SourceType: "refund", SourceID: r.ID, Kind: "requested",
 		Entries: []ledger.Entry{
 			{Account: ledger.MerchantPayable(r.MerchantID, currency), Side: ledger.Debit, Amount: r.Amount, Floor: new(-limits.NegativeBalanceLimit)},
 			{Account: ledger.RefundReserve(r.MerchantID, currency), Side: ledger.Credit, Amount: r.Amount},
 		},
 	})
-	return err
 }
 
 // settleRefund finishes the refund that op belongs to. The payment row must be locked.
@@ -137,7 +136,7 @@ func (s *Service) settleRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx,
 	} else {
 		target = ledger.MerchantPayable(refund.MerchantID, currency)
 	}
-	if _, err := ledger.Post(ctx, tx, ledger.Posting{
+	if err := ledger.Post(ctx, tx, ledger.Posting{
 		SourceType: "refund", SourceID: refund.ID, Kind: refund.Status,
 		Entries: []ledger.Entry{
 			{Account: ledger.RefundReserve(refund.MerchantID, currency), Side: ledger.Debit, Amount: refund.Amount},

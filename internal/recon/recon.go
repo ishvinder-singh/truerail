@@ -225,7 +225,7 @@ func finish(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, r dbgen.ListPendin
 	// The bank account shows what the provider paid. Any difference stays on the
 	// suspense account until a person explains it.
 	short := expected - r.Gross
-	if _, err := ledger.Post(ctx, tx, ledger.Posting{
+	if err := ledger.Post(ctx, tx, ledger.Posting{
 		SourceType: "settlement_row", SourceID: r.ID, Kind: "settled",
 		Entries: []ledger.Entry{
 			entry(ledger.Bank(currency), r.Net),

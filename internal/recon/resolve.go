@@ -141,9 +141,8 @@ func correct(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, e dbgen.GetExcept
 	default:
 		return nil
 	}
-	_, err := ledger.Post(ctx, tx, ledger.Posting{
+	return ledger.Post(ctx, tx, ledger.Posting{
 		SourceType: "exception", SourceID: e.ID, Kind: "resolved",
 		Entries: []ledger.Entry{entry(to, e.Amount), entry(from, -e.Amount)},
 	})
-	return err
 }

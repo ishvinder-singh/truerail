@@ -3,35 +3,27 @@ INSERT INTO ledger_accounts (id, kind, owner, currency, normal_side)
 VALUES (@id, @kind, @owner, @currency, @normal_side)
 ON CONFLICT (kind, owner, currency) DO NOTHING;
 
--- name: GetLedgerAccountID :one
-SELECT id
-FROM ledger_accounts
-WHERE kind = @kind AND owner = @owner AND currency = @currency;
+-- name: FindLedgerAccounts :many
+SELECT a.id, a.kind, a.owner, a.currency
+FROM ledger_accounts a
+JOIN (SELECT unnest(@kinds::text[]) AS kind, unnest(@owners::text[]) AS owner, unnest(@currencies::text[]) AS currency) wanted
+    ON a.kind = wanted.kind AND a.owner = wanted.owner AND a.currency = wanted.currency;
 
 -- name: InsertLedgerTransaction :execrows
 INSERT INTO ledger_transactions (id, source_type, source_id, kind)
 VALUES (@id, @source_type, @source_id, @kind)
 ON CONFLICT (source_type, source_id, kind) DO NOTHING;
 
--- name: InsertLedgerEntry :exec
+-- name: InsertLedgerEntries :exec
 INSERT INTO ledger_entries (transaction_id, account_id, currency, side, amount)
-VALUES (@transaction_id, @account_id, @currency, @side, @amount);
+SELECT @transaction_id, unnest(@account_ids::uuid[]), unnest(@currencies::text[]), unnest(@sides::text[]), unnest(@amounts::bigint[]);
 
--- name: EnsureLedgerBalance :exec
-INSERT INTO ledger_balances (account_id)
-VALUES (@account_id)
-ON CONFLICT (account_id) DO NOTHING;
-
--- name: LockLedgerBalance :one
-SELECT balance
-FROM ledger_balances
-WHERE account_id = @account_id
-FOR UPDATE;
-
--- name: SetLedgerBalance :exec
-UPDATE ledger_balances
-SET balance = @balance, updated_at = now()
-WHERE account_id = @account_id;
+-- name: AddToLedgerBalance :one
+INSERT INTO ledger_balances AS b (account_id, balance)
+VALUES (@account_id, @change)
+ON CONFLICT (account_id) DO UPDATE
+SET balance = b.balance + excluded.balance, updated_at = now()
+RETURNING balance;
 
 -- name: SumLedgerAccount :one
 SELECT coalesce(sum(CASE WHEN e.side = a.normal_side THEN e.amount ELSE -e.amount END), 0)::bigint AS balance

@@ -394,7 +394,7 @@ func postCapture(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p *dbgen.Paym
 	}
 	p.Fee = money.FeeSchedule{BasisPoints: pricing.FeeBps, Fixed: pricing.FeeFixed}.Fee(p.AmountCaptured)
 	currency := money.Currency(p.Currency)
-	_, err = ledger.Post(ctx, tx, ledger.Posting{
+	return ledger.Post(ctx, tx, ledger.Posting{
 		SourceType: "payment", SourceID: p.ID, Kind: "captured",
 		Entries: []ledger.Entry{
 			{Account: ledger.ProviderReceivable(*p.Provider, currency), Side: ledger.Debit, Amount: p.AmountCaptured},
@@ -402,5 +402,4 @@ func postCapture(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p *dbgen.Paym
 			{Account: ledger.FeeRevenue(currency), Side: ledger.Credit, Amount: p.Fee},
 		},
 	})
-	return err
 }
