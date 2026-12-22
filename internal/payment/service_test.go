@@ -141,7 +141,7 @@ func (f *fixture) create(t *testing.T, token, captureMethod string) dbgen.Paymen
 func (f *fixture) settle(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
-		if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); err != nil {
+		if _, err := testkit.RunOperations(t.Context(), f.service, 100); err != nil {
 			t.Fatal(err)
 		}
 		var scheduled int
@@ -408,7 +408,7 @@ func TestLostRefundAtBravoStaysPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 10)); err != nil {
+		if _, err := testkit.RunOperations(t.Context(), f.service, 10); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -670,7 +670,7 @@ func TestWebhookDuringLookupCausesAnother(t *testing.T) {
 				}
 			}}
 			worker := payment.NewService(f.db.App, []provider.Provider{alpha}, fixedRoute{"alpha"}, alwaysHealthy{}, config, quiet)
-			if n, err := testkit.RunJobs(worker.ClaimDue(t.Context(), 10)); n != 1 || err != nil {
+			if n, err := testkit.RunOperations(t.Context(), worker, 10); n != 1 || err != nil {
 				t.Fatalf("ran %d lookups, %v, want 1", n, err)
 			}
 			if n := f.count(t, "SELECT count(*) FROM provider_operations WHERE id = $1 AND next_run_at <= now()", operation); n != 1 {

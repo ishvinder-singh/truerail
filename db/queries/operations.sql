@@ -33,10 +33,10 @@ WHERE id = @id;
 
 -- name: ClaimOperations :many
 WITH due AS (
-    SELECT id, started_at, payment_id, target_operation_id
-    FROM provider_operations
-    WHERE next_run_at <= now()
-    ORDER BY next_run_at
+    SELECT d.id, d.started_at, d.payment_id, d.target_operation_id
+    FROM provider_operations d
+    WHERE d.provider = @provider AND d.next_run_at <= now()
+    ORDER BY d.next_run_at
     LIMIT @batch_size
     FOR UPDATE SKIP LOCKED
 )

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"time"
 	"uuid"
 
@@ -207,11 +209,17 @@ func (s *Service) backoff(attempts int32) time.Duration {
 	return delay/2 + rand.N(delay/2+1) //nolint:gosec // Jitter needs no secure source.
 }
 
-// ClaimDue claims up to limit operations that need work. Each job handles one of them
-// and must start at once, because the claim expires.
-func (s *Service) ClaimDue(ctx context.Context, limit int32) ([]func(), error) {
+// Providers returns the names of the configured providers.
+func (s *Service) Providers() []string {
+	return slices.Sorted(maps.Keys(s.providers))
+}
+
+// ClaimDue claims up to limit operations of a provider that need work. Each job handles
+// one of them and must start at once, because the claim expires. It calls no other
+// provider: if the payment moves on to one, that is a new operation.
+func (s *Service) ClaimDue(ctx context.Context, providerName string, limit int32) ([]func(), error) {
 	claimed, err := dbgen.New(s.pool).ClaimOperations(ctx, dbgen.ClaimOperationsParams{
-		BatchSize: limit, LeaseSeconds: s.config.StaleAfter.Seconds(),
+		Provider: providerName, BatchSize: limit, LeaseSeconds: s.config.StaleAfter.Seconds(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("claim operations: %w", err)

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	operationWorkers   = 50
+	placesPerProvider  = 50
 	authorizationBatch = 100
 	settlementBatch    = 20
 	missingBatch       = 1000
@@ -78,9 +78,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	start := func(name string, interval time.Duration, task func(context.Context) (int, error)) {
 		wg.Go(func() { app.Loop(ctx, log, name, interval, task) })
 	}
-	wg.Go(func() {
-		app.Work(ctx, log, "operations", operationWorkers, 200*time.Millisecond, core.Payments.ClaimDue)
-	})
+	wg.Go(func() { app.RunOperations(ctx, log, core.Payments, placesPerProvider) })
 	wg.Go(func() {
 		app.Work(ctx, log, "webhooks", webhook.Workers, 200*time.Millisecond, core.Webhooks.ClaimDue)
 	})

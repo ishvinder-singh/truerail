@@ -59,13 +59,15 @@ func TestLongQueueIsNotReadWhole(t *testing.T) {
 	if _, err := owner.Exec(t.Context(), "UPDATE provider_operations SET next_run_at = now() WHERE next_run_at IS NOT NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if n := testkit.RowsRead(t, db.App, "provider_operations", func(q *dbgen.Queries) error {
-		claimed, err := q.ClaimOperations(t.Context(), dbgen.ClaimOperationsParams{BatchSize: 50, LeaseSeconds: 60})
-		if len(claimed) != 50 {
-			t.Errorf("claimed %d operations, want 50", len(claimed))
+	for provider, claims := range map[string]struct{ operations, maxRead int }{"alpha": {50, 1000}, "bravo": {0, 10}} {
+		if n := testkit.RowsRead(t, db.App, "provider_operations", func(q *dbgen.Queries) error {
+			claimed, err := q.ClaimOperations(t.Context(), dbgen.ClaimOperationsParams{Provider: provider, BatchSize: 50, LeaseSeconds: 60})
+			if len(claimed) != claims.operations {
+				t.Errorf("claimed %d operations of %s, want %d", len(claimed), provider, claims.operations)
+			}
+			return err
+		}); n > claims.maxRead {
+			t.Errorf("the claim for %s read %d rows", provider, n)
 		}
-		return err
-	}); n > 1000 {
-		t.Errorf("claiming 50 of 20,000 operations read %d rows", n)
 	}
 }

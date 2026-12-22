@@ -14,11 +14,11 @@ import (
 
 const claimOperations = `-- name: ClaimOperations :many
 WITH due AS (
-    SELECT id, started_at, payment_id, target_operation_id
-    FROM provider_operations
-    WHERE next_run_at <= now()
-    ORDER BY next_run_at
-    LIMIT $2
+    SELECT d.id, d.started_at, d.payment_id, d.target_operation_id
+    FROM provider_operations d
+    WHERE d.provider = $2 AND d.next_run_at <= now()
+    ORDER BY d.next_run_at
+    LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
 UPDATE provider_operations o
@@ -35,6 +35,7 @@ RETURNING o.id, o.payment_id, o.kind, o.provider, o.amount, o.currency, o.state,
 
 type ClaimOperationsParams struct {
 	LeaseSeconds float64
+	Provider     string
 	BatchSize    int32
 }
 
@@ -47,7 +48,7 @@ type ClaimOperationsRow struct {
 }
 
 func (q *Queries) ClaimOperations(ctx context.Context, arg ClaimOperationsParams) ([]ClaimOperationsRow, error) {
-	rows, err := q.db.Query(ctx, claimOperations, arg.LeaseSeconds, arg.BatchSize)
+	rows, err := q.db.Query(ctx, claimOperations, arg.LeaseSeconds, arg.Provider, arg.BatchSize)
 	if err != nil {
 		return nil, err
 	}

@@ -32,7 +32,7 @@ func TestEveryStatementCanFail(t *testing.T) {
 			if _, err := service.Create(t.Context(), f.request(), params("tok_alpha_authorize_declined_soft", payment.CaptureAutomatic)); err != nil {
 				t.Fatal(err)
 			}
-			return func() error { _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); return err }
+			return func() error { _, err := testkit.RunOperations(t.Context(), f.service, 100); return err }
 		}},
 		{name: "create with declined capture", want: payment.StatusFailed, start: createWith("tok_any_capture_declined_final")},
 		{name: "create with unknown result", want: payment.StatusCaptured, start: createWith("tok_alpha_capture_error_done")},
@@ -116,7 +116,7 @@ func resolve(token string) func(*testing.T, *fixture) func() error {
 	return func(t *testing.T, f *fixture) func() error {
 		f.create(t, token, payment.CaptureAutomatic)
 		f.exec(t, "UPDATE provider_operations SET next_run_at = now() WHERE next_run_at IS NOT NULL")
-		return func() error { _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 100)); return err }
+		return func() error { _, err := testkit.RunOperations(t.Context(), f.service, 100); return err }
 	}
 }
 

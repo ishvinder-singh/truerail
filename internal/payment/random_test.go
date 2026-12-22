@@ -49,7 +49,7 @@ func TestRandomActionsInParallel(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := testkit.RunJobs(f.service.ClaimDue(t.Context(), 10)); err != nil {
+				if _, err := testkit.RunOperations(t.Context(), f.service, 10); err != nil {
 					t.Error(err)
 				}
 			}
