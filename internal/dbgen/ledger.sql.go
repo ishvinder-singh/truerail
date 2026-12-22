@@ -315,20 +315,25 @@ func (q *Queries) ListMerchantBalances(ctx context.Context, merchantID uuid.UUID
 const listMerchantLedgerEntries = `-- name: ListMerchantLedgerEntries :many
 SELECT e.id, e.transaction_id, a.kind AS account, e.side, e.amount, e.currency,
        t.source_type, t.source_id, t.kind, t.created_at
-FROM ledger_entries e
-JOIN ledger_accounts a ON a.id = e.account_id
+FROM ledger_accounts a
+CROSS JOIN LATERAL (
+    SELECT id, transaction_id, account_id, currency, side, amount
+    FROM ledger_entries
+    WHERE account_id = a.id AND ($1::bigint IS NULL OR id < $1)
+    ORDER BY id DESC
+    LIMIT $2
+) e
 JOIN ledger_transactions t ON t.id = e.transaction_id
-WHERE a.owner = $1
+WHERE a.owner = $3
   AND a.kind IN ('merchant_payable', 'refund_reserve')
-  AND ($2::bigint IS NULL OR e.id < $2)
 ORDER BY e.id DESC
-LIMIT $3
+LIMIT $2
 `
 
 type ListMerchantLedgerEntriesParams struct {
-	Owner    string
 	Before   *int64
 	PageSize int32
+	Owner    string
 }
 
 type ListMerchantLedgerEntriesRow struct {
@@ -344,8 +349,9 @@ type ListMerchantLedgerEntriesRow struct {
 	CreatedAt     time.Time
 }
 
+// Reading a page per account keeps PostgreSQL from searching other merchants' entries.
 func (q *Queries) ListMerchantLedgerEntries(ctx context.Context, arg ListMerchantLedgerEntriesParams) ([]ListMerchantLedgerEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listMerchantLedgerEntries, arg.Owner, arg.Before, arg.PageSize)
+	rows, err := q.db.Query(ctx, listMerchantLedgerEntries, arg.Before, arg.PageSize, arg.Owner)
 	if err != nil {
 		return nil, err
 	}

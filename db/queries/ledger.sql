@@ -62,12 +62,18 @@ ORDER BY c.currency;
 -- name: ListMerchantLedgerEntries :many
 SELECT e.id, e.transaction_id, a.kind AS account, e.side, e.amount, e.currency,
        t.source_type, t.source_id, t.kind, t.created_at
-FROM ledger_entries e
-JOIN ledger_accounts a ON a.id = e.account_id
+FROM ledger_accounts a
+-- Reading a page per account keeps PostgreSQL from searching other merchants' entries.
+CROSS JOIN LATERAL (
+    SELECT *
+    FROM ledger_entries
+    WHERE account_id = a.id AND (sqlc.narg(before)::bigint IS NULL OR id < sqlc.narg(before))
+    ORDER BY id DESC
+    LIMIT @page_size
+) e
 JOIN ledger_transactions t ON t.id = e.transaction_id
 WHERE a.owner = @owner
   AND a.kind IN ('merchant_payable', 'refund_reserve')
-  AND (sqlc.narg(before)::bigint IS NULL OR e.id < sqlc.narg(before))
 ORDER BY e.id DESC
 LIMIT @page_size;
 

@@ -488,10 +488,14 @@ func TestPagination(t *testing.T) {
 	t.Parallel()
 	f := newAPI(t, fixtureOptions{})
 	_, key := f.newMerchant(t)
-	for range 5 {
-		f.post(t, key, "/v1/payments", okPayment).want(t, 201, "")
+	for i := range 5 {
+		id := f.post(t, key, "/v1/payments", okPayment).want(t, 201, "").field(t, "id").(string)
+		if i%2 == 0 {
+			// Refunds add entries to the merchant's second account.
+			f.post(t, key, "/v1/payments/"+id+"/refunds", `{"amount": 100}`).want(t, 201, "")
+		}
 	}
-	for path, want := range map[string]int{"/v1/payments?limit=2": 5, "/v1/ledger/entries?limit=2": 5} {
+	for path, want := range map[string]int{"/v1/payments?limit=2": 5, "/v1/ledger/entries?limit=2": 14} {
 		seen := make(map[any]bool)
 		after := ""
 		for range 10 {
