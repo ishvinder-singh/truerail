@@ -204,6 +204,34 @@ func TestConcurrentRefundsRespectFloor(t *testing.T) {
 	wantIntegrity(t, db.App)
 }
 
+func TestOppositePostingsDoNotDeadlock(t *testing.T) {
+	db := testkit.NewDatabase(t)
+	one, other := ledger.MerchantPayable(uuid.New(), money.EUR), ledger.MerchantPayable(uuid.New(), money.EUR)
+	var wg sync.WaitGroup
+	for _, accounts := range [][2]ledger.Account{{one, other}, {other, one}, {one, other}, {other, one}} {
+		wg.Go(func() {
+			for range 100 {
+				// Without postgres.InTx, which would repeat the posting after a deadlock.
+				if err := pgx.BeginFunc(t.Context(), db.App, func(tx pgx.Tx) error {
+					return ledger.Post(t.Context(), tx, ledger.Posting{
+						SourceType: "test", SourceID: uuid.New(), Kind: "test",
+						Entries: []ledger.Entry{
+							{Account: accounts[0], Side: ledger.Debit, Amount: 1},
+							{Account: accounts[1], Side: ledger.Credit, Amount: 1},
+						},
+					})
+				}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	wantBalance(t, db.App, one, 0)
+	wantIntegrity(t, db.App)
+}
+
 func TestDatabaseRejectsTampering(t *testing.T) {
 	db := testkit.NewDatabase(t)
 	merchant := uuid.New()

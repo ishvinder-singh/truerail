@@ -623,6 +623,68 @@ func TestWebhookDuringLostResponse(t *testing.T) {
 	}
 }
 
+func TestResultSeesWhatChangedWhileItWaited(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	p := f.create(t, "tok_alpha_authorize_error_lost", payment.CaptureManual)
+	operation := f.authorization(t, p.ID)
+	tx, err := f.db.App.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), "SELECT FROM payments WHERE id = $1 FOR UPDATE", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	settled := make(chan error, 1)
+	go func() {
+		settled <- f.service.Settle(t.Context(), operation, provider.Result{Outcome: provider.Declined, DeclineCode: "do_not_honor"})
+	}()
+	testkit.Eventually(t, "the result waits for the payment", func() bool {
+		return f.count(t, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 1
+	})
+	if _, err := tx.Exec(t.Context(), "UPDATE provider_operations SET state = 'succeeded', provider_transaction_id = 'x', next_run_at = NULL WHERE id = $1", operation); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-settled; err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM provider_operations WHERE state = 'succeeded'"); n != 1 {
+		t.Error("the late result replaced the recorded one")
+	}
+	if n := f.count(t, "SELECT count(*) FROM exceptions WHERE kind = $1", payment.ExceptionContradiction); n != 1 {
+		t.Errorf("%d contradictions were raised, want 1", n)
+	}
+}
+
+func TestRecordedPaymentIsReturnedWithoutWebhookCheck(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	alpha := lostResponse{Provider: f.providers[0], notify: func(uuid.UUID) {}}
+	service := payment.NewService(f.db.App, []provider.Provider{alpha}, fixedRoute{"alpha"}, alwaysHealthy{}, testConfig(), quiet)
+	checked := false
+	f.db.Faults.EachStatement(t, func() func() error {
+		r := f.request()
+		return func() error {
+			_, err := service.Create(t.Context(), r, params("tok_ok", payment.CaptureManual))
+			return err
+		}
+	}, func(_ func() error, statement string, err error) {
+		if !strings.Contains(statement, "RunOperationIfNotified") {
+			return
+		}
+		checked = true
+		if err != nil {
+			t.Errorf("the payment is recorded, but Create failed: %v", err)
+		}
+	})
+	if !checked {
+		t.Error("no webhook check ran")
+	}
+}
+
 func TestContradictionIsRaisedOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

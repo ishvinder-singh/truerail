@@ -129,9 +129,9 @@ func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Resul
 	})
 	if err == nil && result.Outcome == provider.Unknown && !o.recovering {
 		// The provider's webhook often arrives while its response is lost. Notify explains
-		// why this must follow the commit.
-		if err = dbgen.New(s.pool).RunOperationIfNotified(ctx, id); err != nil {
-			err = fmt.Errorf("check provider webhooks: %w", err)
+		// why this must follow the commit. Without it, the lookup happens at the next retry.
+		if err := dbgen.New(s.pool).RunOperationIfNotified(ctx, id); err != nil {
+			s.log.WarnContext(ctx, "provider webhooks not checked", "operation", id, "error", err)
 		}
 	}
 	return p.Payment, next, err
