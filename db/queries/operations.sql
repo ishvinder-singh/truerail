@@ -12,7 +12,7 @@ SELECT * FROM provider_operations WHERE id = @id;
 -- name: ListOperations :many
 SELECT * FROM provider_operations WHERE payment_id = @payment_id ORDER BY created_at, id;
 
--- name: UpdateOperation :one
+-- name: UpdateOperation :exec
 UPDATE provider_operations
 SET state                   = @state,
     provider_transaction_id = @provider_transaction_id,
@@ -24,8 +24,7 @@ SET state                   = @state,
     attempts                = @attempts,
     follow_ups_left         = @follow_ups_left,
     updated_at              = now()
-WHERE id = @id
-RETURNING *;
+WHERE id = @id;
 
 -- name: ClaimOperations :many
 WITH due AS (
@@ -45,8 +44,7 @@ RETURNING o.id, (due.started_at IS NULL)::boolean AS never_started;
 
 -- name: GetOperationCall :one
 SELECT sqlc.embed(o), p.payment_token, t.provider_transaction_id AS target_transaction_id,
-       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start,
-       extract(epoch FROM now() - o.created_at)::float8 AS seconds_since_creation
+       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start
 FROM provider_operations o
 JOIN payments p ON p.id = o.payment_id
 LEFT JOIN provider_operations t ON t.id = o.target_operation_id

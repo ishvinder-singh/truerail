@@ -104,8 +104,7 @@ func (q *Queries) GetOperation(ctx context.Context, id uuid.UUID) (ProviderOpera
 
 const getOperationCall = `-- name: GetOperationCall :one
 SELECT o.id, o.payment_id, o.kind, o.provider, o.amount, o.currency, o.state, o.target_operation_id, o.refund_id, o.provider_transaction_id, o.decline_code, o.decline_is_final, o.error, o.started_at, o.next_run_at, o.attempts, o.follow_ups_left, o.created_at, o.updated_at, o.settled_at, p.payment_token, t.provider_transaction_id AS target_transaction_id,
-       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start,
-       extract(epoch FROM now() - o.created_at)::float8 AS seconds_since_creation
+       coalesce(extract(epoch FROM now() - o.started_at), 0)::float8 AS seconds_since_start
 FROM provider_operations o
 JOIN payments p ON p.id = o.payment_id
 LEFT JOIN provider_operations t ON t.id = o.target_operation_id
@@ -113,11 +112,10 @@ WHERE o.id = $1
 `
 
 type GetOperationCallRow struct {
-	ProviderOperation    ProviderOperation
-	PaymentToken         string
-	TargetTransactionID  *string
-	SecondsSinceStart    float64
-	SecondsSinceCreation float64
+	ProviderOperation   ProviderOperation
+	PaymentToken        string
+	TargetTransactionID *string
+	SecondsSinceStart   float64
 }
 
 func (q *Queries) GetOperationCall(ctx context.Context, id uuid.UUID) (GetOperationCallRow, error) {
@@ -147,7 +145,6 @@ func (q *Queries) GetOperationCall(ctx context.Context, id uuid.UUID) (GetOperat
 		&i.PaymentToken,
 		&i.TargetTransactionID,
 		&i.SecondsSinceStart,
-		&i.SecondsSinceCreation,
 	)
 	return i, err
 }
@@ -291,7 +288,7 @@ func (q *Queries) ScheduleFollowUp(ctx context.Context, arg ScheduleFollowUpPara
 	return err
 }
 
-const updateOperation = `-- name: UpdateOperation :one
+const updateOperation = `-- name: UpdateOperation :exec
 UPDATE provider_operations
 SET state                   = $1,
     provider_transaction_id = $2,
@@ -304,7 +301,6 @@ SET state                   = $1,
     follow_ups_left         = $9,
     updated_at              = now()
 WHERE id = $10
-RETURNING id, payment_id, kind, provider, amount, currency, state, target_operation_id, refund_id, provider_transaction_id, decline_code, decline_is_final, error, started_at, next_run_at, attempts, follow_ups_left, created_at, updated_at, settled_at
 `
 
 type UpdateOperationParams struct {
@@ -320,8 +316,8 @@ type UpdateOperationParams struct {
 	ID                    uuid.UUID
 }
 
-func (q *Queries) UpdateOperation(ctx context.Context, arg UpdateOperationParams) (ProviderOperation, error) {
-	row := q.db.QueryRow(ctx, updateOperation,
+func (q *Queries) UpdateOperation(ctx context.Context, arg UpdateOperationParams) error {
+	_, err := q.db.Exec(ctx, updateOperation,
 		arg.State,
 		arg.ProviderTransactionID,
 		arg.DeclineCode,
@@ -333,28 +329,5 @@ func (q *Queries) UpdateOperation(ctx context.Context, arg UpdateOperationParams
 		arg.FollowUpsLeft,
 		arg.ID,
 	)
-	var i ProviderOperation
-	err := row.Scan(
-		&i.ID,
-		&i.PaymentID,
-		&i.Kind,
-		&i.Provider,
-		&i.Amount,
-		&i.Currency,
-		&i.State,
-		&i.TargetOperationID,
-		&i.RefundID,
-		&i.ProviderTransactionID,
-		&i.DeclineCode,
-		&i.DeclineIsFinal,
-		&i.Error,
-		&i.StartedAt,
-		&i.NextRunAt,
-		&i.Attempts,
-		&i.FollowUpsLeft,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SettledAt,
-	)
-	return i, err
+	return err
 }

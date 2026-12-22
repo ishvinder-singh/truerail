@@ -19,14 +19,11 @@ func TestEveryStatementCanFail(t *testing.T) {
 		// start prepares a payment and returns the action that will fail.
 		start func(t *testing.T, f *fixture) action
 		want  string
-		// unsent is how many payments may fail instead. After a crash, nobody knows whether
-		// bravo got a request, and sending it again could charge the customer twice.
-		unsent int
 		// refunds is the state that every refund must reach.
 		refunds string
 	}{
 		{name: "create", want: payment.StatusCaptured, start: createWith("tok_ok")},
-		{name: "create with failover", want: payment.StatusCaptured, unsent: 1, start: createWith("tok_alpha_authorize_declined_soft")},
+		{name: "create with failover", want: payment.StatusCaptured, start: createWith("tok_alpha_authorize_declined_soft")},
 		{name: "create with declined capture", want: payment.StatusFailed, start: createWith("tok_any_capture_declined_final")},
 		{name: "create with unknown result", want: payment.StatusCaptured, start: createWith("tok_alpha_capture_error_done")},
 		{name: "capture", want: payment.StatusCaptured, start: func(t *testing.T, f *fixture) action {
@@ -72,10 +69,8 @@ func TestEveryStatementCanFail(t *testing.T) {
 				f.exec(t, "UPDATE provider_operations SET next_run_at = now() WHERE next_run_at IS NOT NULL")
 				f.settle(t)
 			})
-			reached := f.count(t, "SELECT count(*) FROM payments WHERE status = $1", tt.want)
-			unsent := f.count(t, "SELECT count(*) FROM payments WHERE status <> $1 AND failure_code = 'provider_error'", tt.want)
-			if reached+unsent != payments || unsent != tt.unsent {
-				t.Errorf("%d payments are %s and %d failed, want %d and %d", reached, tt.want, unsent, payments-tt.unsent, tt.unsent)
+			if got := f.count(t, "SELECT count(*) FROM payments WHERE status = $1", tt.want); got != payments {
+				t.Errorf("%d payments are %s, want %d", got, tt.want, payments)
 			}
 			if got := f.count(t, "SELECT count(*) FROM payments"); got != payments {
 				t.Errorf("%d payments exist, want %d", got, payments)

@@ -29,13 +29,13 @@ func (s *Service) Refund(ctx context.Context, r idempotency.Request, paymentID u
 	started := time.Now()
 	id := uuid.NewV7()
 	var refund dbgen.Refund
-	var op dbgen.ProviderOperation
+	var call providerCall
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := idempotency.Begin(ctx, tx, r, id); err != nil {
 			return err
 		}
 		q := dbgen.New(tx)
-		p, _, err := lockMerchantPayment(ctx, q, r.MerchantID, paymentID)
+		p, err := lockMerchantPayment(ctx, q, r.MerchantID, paymentID)
 		if err != nil {
 			return err
 		}
@@ -56,28 +56,27 @@ func (s *Service) Refund(ctx context.Context, r idempotency.Request, paymentID u
 			return fmt.Errorf("insert refund: %w", err)
 		}
 		p.AmountRefundPending += refundAmount
-		if p, err = update(ctx, q, p); err != nil {
+		if p.Payment, err = update(ctx, q, p.Payment); err != nil {
 			return err
 		}
 		if err := reserveRefund(ctx, q, tx, refund); err != nil {
 			return err
 		}
-		operations, err := q.ListOperations(ctx, p.ID)
-		if err != nil {
-			return fmt.Errorf("list operations: %w", err)
-		}
-		authorization := findAuthorization(operations)
-		op, err = s.insertOperation(ctx, q, p, newOperation{
+		authorization := findAuthorization(p.operations)
+		op, err := s.insertOperation(ctx, q, p.Payment, newOperation{
 			kind: provider.Refund, provider: authorization.Provider, amount: refundAmount,
 			target: &authorization.ID, refund: &id,
 		}, true)
+		call = providerCall{
+			ProviderOperation: op, PaymentToken: p.PaymentToken, TargetTransactionID: authorization.ProviderTransactionID,
+		}
 		return err
 	})
 	if err != nil {
 		return refund, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	if err := s.drive(ctx, op, started.Add(s.config.InlineBudget)); err != nil {
+	if _, err := s.drive(ctx, call, started.Add(s.config.InlineBudget)); err != nil {
 		return refund, err
 	}
 	return s.GetRefund(ctx, r.MerchantID, id)
@@ -111,7 +110,7 @@ func reserveRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, r dbgen.Ref
 }
 
 // settleRefund finishes the refund that op belongs to. The payment row must be locked.
-func (s *Service) settleRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p dbgen.Payment, op dbgen.ProviderOperation) error {
+func (s *Service) settleRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p dbgen.Payment, op *dbgen.ProviderOperation) error {
 	if isUnresolved(op.State) {
 		return nil
 	}
@@ -120,7 +119,7 @@ func (s *Service) settleRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx,
 	if op.State != stateSucceeded {
 		code := failureRefundRejected
 		if op.State == stateDeclined {
-			code = declineCode(&op)
+			code = declineCode(op)
 		}
 		finish.Status, finish.FailureCode = RefundFailed, &code
 		eventType = EventRefundFailed

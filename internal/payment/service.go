@@ -96,17 +96,17 @@ type CreateParams struct {
 
 func (s *Service) Create(ctx context.Context, r idempotency.Request, params CreateParams) (dbgen.Payment, error) {
 	id := uuid.NewV7()
-	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, tx pgx.Tx) (dbgen.Payment, bool, error) {
+	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, tx pgx.Tx) (lockedPayment, error) {
 		if _, err := q.GetMerchantCurrency(ctx, dbgen.GetMerchantCurrencyParams{
 			MerchantID: r.MerchantID, Currency: string(params.Currency),
 		}); errors.Is(err, pgx.ErrNoRows) {
-			return dbgen.Payment{}, false, ErrCurrencyUnsupported
+			return lockedPayment{}, ErrCurrencyUnsupported
 		} else if err != nil {
-			return dbgen.Payment{}, false, fmt.Errorf("read merchant currency: %w", err)
+			return lockedPayment{}, fmt.Errorf("read merchant currency: %w", err)
 		}
 		route, err := s.router.Route(ctx, tx, r.MerchantID, params.Amount, params.Currency)
 		if err != nil {
-			return dbgen.Payment{}, false, err
+			return lockedPayment{}, err
 		}
 		p, err := q.InsertPayment(ctx, dbgen.InsertPaymentParams{
 			ID: id, MerchantID: r.MerchantID, Amount: params.Amount, Currency: string(params.Currency),
@@ -114,60 +114,61 @@ func (s *Service) Create(ctx context.Context, r idempotency.Request, params Crea
 			Metadata: params.Metadata, Route: route, TtlSeconds: s.config.PaymentTTL.Seconds(),
 		})
 		if err != nil {
-			return dbgen.Payment{}, false, fmt.Errorf("insert payment: %w", err)
+			return lockedPayment{}, fmt.Errorf("insert payment: %w", err)
 		}
 		if err := q.InsertTransition(ctx, dbgen.InsertTransitionParams{
 			PaymentID: id, ToStatus: StatusProcessing, Reason: "created",
 		}); err != nil {
-			return dbgen.Payment{}, false, fmt.Errorf("record transition: %w", err)
+			return lockedPayment{}, fmt.Errorf("record transition: %w", err)
 		}
-		return p, false, nil
+		return lockedPayment{Payment: p}, nil
 	})
 }
 
 // Capture takes amount, or the whole authorization if amount is nil.
 func (s *Service) Capture(ctx context.Context, r idempotency.Request, id uuid.UUID, amount *int64) (dbgen.Payment, error) {
-	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, _ pgx.Tx) (dbgen.Payment, bool, error) {
-		p, expired, err := lockMerchantPayment(ctx, q, r.MerchantID, id)
+	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, _ pgx.Tx) (lockedPayment, error) {
+		p, err := lockMerchantPayment(ctx, q, r.MerchantID, id)
 		if err != nil {
-			return p, false, err
+			return p, err
 		}
 		if p.Status != StatusAuthorized {
-			return p, false, fmt.Errorf("%w: cannot capture a payment that is %s", ErrInvalidState, p.Status)
+			return p, fmt.Errorf("%w: cannot capture a payment that is %s", ErrInvalidState, p.Status)
 		}
-		if amount == nil {
-			amount = &p.Amount
+		captureAmount := p.Amount
+		if amount != nil {
+			captureAmount = *amount
 		}
-		if *amount > p.Amount {
-			return p, false, fmt.Errorf("%w: %d of %d authorized", ErrAmountTooLarge, *amount, p.Amount)
+		if captureAmount > p.Amount {
+			return p, fmt.Errorf("%w: %d of %d authorized", ErrAmountTooLarge, captureAmount, p.Amount)
 		}
-		p.CaptureAmount = amount
-		p, err = s.setStatus(ctx, q, p, StatusCapturePending, "captured_by_merchant")
-		return p, expired, err
+		p.CaptureAmount = &captureAmount
+		p.Payment, err = s.setStatus(ctx, q, p.Payment, StatusCapturePending, "captured_by_merchant")
+		return p, err
 	})
 }
 
 // Cancel voids an authorized payment. While the outcome is still open it records
 // the request, and the payment is cancelled or voided once the outcome is known.
 func (s *Service) Cancel(ctx context.Context, r idempotency.Request, id uuid.UUID) (dbgen.Payment, error) {
-	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, _ pgx.Tx) (dbgen.Payment, bool, error) {
-		p, expired, err := lockMerchantPayment(ctx, q, r.MerchantID, id)
+	return s.change(ctx, r, id, func(ctx context.Context, q *dbgen.Queries, _ pgx.Tx) (lockedPayment, error) {
+		p, err := lockMerchantPayment(ctx, q, r.MerchantID, id)
 		if err != nil {
-			return p, false, err
+			return p, err
 		}
 		switch p.Status {
 		case StatusAuthorized:
-			p, err = s.setStatus(ctx, q, p, StatusVoidPending, "cancelled_by_merchant")
+			p.Payment, err = s.setStatus(ctx, q, p.Payment, StatusVoidPending, "cancelled_by_merchant")
 		case StatusProcessing:
 			if p.CancelRequestedAt == nil {
 				p.CancelRequestedAt = new(time.Now())
-				p, err = update(ctx, q, p)
+				p.Payment, err = update(ctx, q, p.Payment)
 			}
 		case StatusVoidPending, StatusCancelled:
 		default:
 			err = fmt.Errorf("%w: cannot cancel a payment that is %s", ErrInvalidState, p.Status)
 		}
-		return p, expired, err
+		return p, err
 	})
 }
 
@@ -187,11 +188,14 @@ func (s *Service) VoidExpiredAuthorizations(ctx context.Context, batch int32) (i
 			if row.Payment.Status != StatusAuthorized {
 				return nil
 			}
-			p, err := s.setStatus(ctx, q, row.Payment, StatusVoidPending, "authorization_expired")
+			p, err := withOperations(ctx, q, row.Payment, row.Expired)
 			if err != nil {
 				return err
 			}
-			_, _, err = s.advance(ctx, q, tx, p, advanceOptions{expired: row.Expired, available: allAvailable})
+			if p.Payment, err = s.setStatus(ctx, q, p.Payment, StatusVoidPending, "authorization_expired"); err != nil {
+				return err
+			}
+			_, _, err = s.advance(ctx, q, tx, p, advanceOptions{available: allAvailable})
 			return err
 		})
 		if err != nil {
@@ -201,7 +205,23 @@ func (s *Service) VoidExpiredAuthorizations(ctx context.Context, batch int32) (i
 	return len(ids), nil
 }
 
-type changeFunc func(ctx context.Context, q *dbgen.Queries, tx pgx.Tx) (p dbgen.Payment, expired bool, err error)
+// lockedPayment is a payment whose row stays locked until the transaction ends. Its
+// operations were read under that lock, so they are current.
+type lockedPayment struct {
+	dbgen.Payment
+	expired    bool
+	operations []dbgen.ProviderOperation
+}
+
+func withOperations(ctx context.Context, q *dbgen.Queries, locked dbgen.Payment, expired bool) (lockedPayment, error) {
+	operations, err := q.ListOperations(ctx, locked.ID)
+	if err != nil {
+		return lockedPayment{}, fmt.Errorf("list operations: %w", err)
+	}
+	return lockedPayment{Payment: locked, expired: expired, operations: operations}, nil
+}
+
+type changeFunc func(ctx context.Context, q *dbgen.Queries, tx pgx.Tx) (lockedPayment, error)
 
 // change claims the idempotency key, applies fn and creates the next provider call in
 // one transaction. It then makes that call and any that follow from it.
@@ -209,28 +229,24 @@ func (s *Service) change(ctx context.Context, r idempotency.Request, id uuid.UUI
 	started := time.Now()
 	available := s.health.Available(ctx)
 	var p dbgen.Payment
-	var next *dbgen.ProviderOperation
+	var next *providerCall
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := idempotency.Begin(ctx, tx, r, id); err != nil {
 			return err
 		}
 		q := dbgen.New(tx)
-		changed, expired, err := fn(ctx, q, tx)
+		changed, err := fn(ctx, q, tx)
 		if err != nil {
 			return err
 		}
-		p, next, err = s.advance(ctx, q, tx, changed, advanceOptions{expired: expired, available: available, inline: true})
+		p, next, err = s.advance(ctx, q, tx, changed, advanceOptions{available: available, inline: true})
 		return err
 	})
 	if err != nil || next == nil {
 		return p, err
 	}
 	// The call must finish and be recorded even if the client disconnects.
-	ctx = context.WithoutCancel(ctx)
-	if err := s.drive(ctx, *next, started.Add(s.config.InlineBudget)); err != nil {
-		return dbgen.Payment{}, err
-	}
-	return s.Get(ctx, r.MerchantID, id)
+	return s.drive(context.WithoutCancel(ctx), *next, started.Add(s.config.InlineBudget))
 }
 
 func (s *Service) Get(ctx context.Context, merchant, id uuid.UUID) (dbgen.Payment, error) {
@@ -244,15 +260,15 @@ func (s *Service) Get(ctx context.Context, merchant, id uuid.UUID) (dbgen.Paymen
 	return p, nil
 }
 
-func lockMerchantPayment(ctx context.Context, q *dbgen.Queries, merchant, id uuid.UUID) (dbgen.Payment, bool, error) {
+func lockMerchantPayment(ctx context.Context, q *dbgen.Queries, merchant, id uuid.UUID) (lockedPayment, error) {
 	row, err := q.LockMerchantPayment(ctx, dbgen.LockMerchantPaymentParams{ID: id, MerchantID: merchant})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.Payment{}, false, ErrNotFound
+		return lockedPayment{}, ErrNotFound
 	}
 	if err != nil {
-		return dbgen.Payment{}, false, fmt.Errorf("lock payment: %w", err)
+		return lockedPayment{}, fmt.Errorf("lock payment: %w", err)
 	}
-	return row.Payment, row.Expired, nil
+	return withOperations(ctx, q, row.Payment, row.Expired)
 }
 
 func (s *Service) setStatus(ctx context.Context, q *dbgen.Queries, p dbgen.Payment, status, reason string) (dbgen.Payment, error) {
@@ -295,7 +311,6 @@ func update(ctx context.Context, q *dbgen.Queries, p dbgen.Payment) (dbgen.Payme
 }
 
 type advanceOptions struct {
-	expired   bool
 	available func(string) bool
 	// inline is true when the caller will make the next provider call itself.
 	inline bool
@@ -304,53 +319,40 @@ type advanceOptions struct {
 func allAvailable(string) bool { return true }
 
 // advance applies everything the recorded operations allow and returns the provider
-// call that the caller must make, if any. The payment row must be locked.
-func (s *Service) advance(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p dbgen.Payment, o advanceOptions) (dbgen.Payment, *dbgen.ProviderOperation, error) {
-	operations, err := q.ListOperations(ctx, p.ID)
-	if err != nil {
-		return p, nil, fmt.Errorf("list operations: %w", err)
-	}
-	d := decide(p, operations, o.expired, o.available)
-	for _, id := range d.orphaned {
-		if err := orphan(ctx, q, operations, id); err != nil {
-			return p, nil, err
+// call that the caller must make, if any.
+func (s *Service) advance(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p lockedPayment, o advanceOptions) (dbgen.Payment, *providerCall, error) {
+	d := decide(p.Payment, p.operations, p.expired, o.available)
+	if d.orphaned != nil {
+		if err := saveOperation(ctx, q, *d.orphaned, nil); err != nil {
+			return p.Payment, nil, err
 		}
 	}
 	if len(d.changes) > 0 {
 		if d.payment.Status == StatusCaptured {
 			if err := postCapture(ctx, q, tx, &d.payment); err != nil {
-				return p, nil, err
+				return p.Payment, nil, err
 			}
 		}
+		var err error
 		if d.payment, err = s.save(ctx, q, d.payment, d.changes); err != nil {
-			return p, nil, err
+			return p.Payment, nil, err
 		}
 	}
-	var next *dbgen.ProviderOperation
+	var next *providerCall
 	for _, start := range d.starts {
 		inline := o.inline && !start.deferred
 		op, err := s.insertOperation(ctx, q, d.payment, start, inline)
 		if err != nil {
-			return p, nil, err
+			return p.Payment, nil, err
 		}
 		if inline {
-			next = &op
+			next = &providerCall{ProviderOperation: op, PaymentToken: d.payment.PaymentToken}
+			if start.target != nil {
+				next.TargetTransactionID = findOperation(p.operations, *start.target).ProviderTransactionID
+			}
 		}
 	}
 	return d.payment, next, nil
-}
-
-func orphan(ctx context.Context, q *dbgen.Queries, operations []dbgen.ProviderOperation, id uuid.UUID) error {
-	for _, op := range operations {
-		if op.ID != id {
-			continue
-		}
-		op.State = stateOrphaned
-		if err := saveOperation(ctx, q, op, nil); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func saveOperation(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOperation, runIn *time.Duration) error {
@@ -358,7 +360,7 @@ func saveOperation(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOpera
 	if runIn != nil {
 		seconds = new(runIn.Seconds())
 	}
-	if _, err := q.UpdateOperation(ctx, dbgen.UpdateOperationParams{
+	if err := q.UpdateOperation(ctx, dbgen.UpdateOperationParams{
 		ID: op.ID, State: op.State, ProviderTransactionID: op.ProviderTransactionID, DeclineCode: op.DeclineCode,
 		DeclineIsFinal: op.DeclineIsFinal, Error: op.Error, StartedAt: op.StartedAt, RunInSeconds: seconds,
 		Attempts: op.Attempts, FollowUpsLeft: op.FollowUpsLeft,

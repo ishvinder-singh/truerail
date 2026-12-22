@@ -376,6 +376,50 @@ func (q *Queries) LockPayment(ctx context.Context, id uuid.UUID) (LockPaymentRow
 	return i, err
 }
 
+const lockPaymentOfOperation = `-- name: LockPaymentOfOperation :one
+SELECT payments.id, payments.merchant_id, payments.amount, payments.currency, payments.capture_method, payments.payment_token, payments.reference, payments.metadata, payments.status, payments.failure_code, payments.route, payments.provider, payments.capture_amount, payments.amount_captured, payments.amount_refund_pending, payments.amount_refunded, payments.fee, payments.cancel_requested_at, payments.expires_at, payments.authorization_expires_at, payments.version, payments.created_at, payments.updated_at, (expires_at <= now())::boolean AS expired
+FROM payments
+WHERE id = (SELECT payment_id FROM provider_operations o WHERE o.id = $1)
+FOR UPDATE
+`
+
+type LockPaymentOfOperationRow struct {
+	Payment Payment
+	Expired bool
+}
+
+func (q *Queries) LockPaymentOfOperation(ctx context.Context, operationID uuid.UUID) (LockPaymentOfOperationRow, error) {
+	row := q.db.QueryRow(ctx, lockPaymentOfOperation, operationID)
+	var i LockPaymentOfOperationRow
+	err := row.Scan(
+		&i.Payment.ID,
+		&i.Payment.MerchantID,
+		&i.Payment.Amount,
+		&i.Payment.Currency,
+		&i.Payment.CaptureMethod,
+		&i.Payment.PaymentToken,
+		&i.Payment.Reference,
+		&i.Payment.Metadata,
+		&i.Payment.Status,
+		&i.Payment.FailureCode,
+		&i.Payment.Route,
+		&i.Payment.Provider,
+		&i.Payment.CaptureAmount,
+		&i.Payment.AmountCaptured,
+		&i.Payment.AmountRefundPending,
+		&i.Payment.AmountRefunded,
+		&i.Payment.Fee,
+		&i.Payment.CancelRequestedAt,
+		&i.Payment.ExpiresAt,
+		&i.Payment.AuthorizationExpiresAt,
+		&i.Payment.Version,
+		&i.Payment.CreatedAt,
+		&i.Payment.UpdatedAt,
+		&i.Expired,
+	)
+	return i, err
+}
+
 const updatePayment = `-- name: UpdatePayment :one
 UPDATE payments
 SET status                   = $1,

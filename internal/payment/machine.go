@@ -114,9 +114,10 @@ type newOperation struct {
 }
 
 type decision struct {
-	payment  dbgen.Payment
-	changes  []statusChange
-	orphaned []uuid.UUID
+	payment dbgen.Payment
+	changes []statusChange
+	// orphaned is an authorization whose hold is no longer wanted.
+	orphaned *dbgen.ProviderOperation
 	starts   []newOperation
 }
 
@@ -236,7 +237,7 @@ func (d *decision) decideCapture(operations []dbgen.ProviderOperation) {
 	case !isUnresolved(capture.State):
 		// The hold is still on the customer's card, so it must be voided.
 		authorization.State = stateOrphaned
-		d.orphaned = append(d.orphaned, authorization.ID)
+		d.orphaned = authorization
 		d.fail(failureCaptureRejected)
 	}
 }
@@ -265,6 +266,11 @@ func findAuthorization(operations []dbgen.ProviderOperation) *dbgen.ProviderOper
 	i := slices.IndexFunc(operations, func(op dbgen.ProviderOperation) bool {
 		return op.Kind == string(provider.Authorize) && op.State == stateSucceeded
 	})
+	return &operations[i]
+}
+
+func findOperation(operations []dbgen.ProviderOperation, id uuid.UUID) *dbgen.ProviderOperation {
+	i := slices.IndexFunc(operations, func(op dbgen.ProviderOperation) bool { return op.ID == id })
 	return &operations[i]
 }
 

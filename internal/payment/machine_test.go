@@ -98,7 +98,7 @@ func TestDecide(t *testing.T) {
 		wantCode   string
 		// wantStarts lists "kind provider" for each new call.
 		wantStarts   []string
-		wantOrphaned int
+		wantOrphaned bool
 	}{
 		{name: "first attempt", wantStatus: StatusProcessing, wantStarts: []string{"authorize alpha"}},
 		{name: "first provider down", available: only("bravo"), wantStatus: StatusProcessing, wantStarts: []string{"authorize bravo"}},
@@ -120,7 +120,7 @@ func TestDecide(t *testing.T) {
 		{name: "approved after cancel", cancel: true, operations: []dbgen.ProviderOperation{approved}, wantStatus: StatusVoidPending, wantStarts: []string{"void alpha"}},
 		{name: "capture open", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateUnknown)}, wantStatus: StatusCapturePending},
 		{name: "capture done", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateSucceeded)}, wantStatus: StatusCaptured},
-		{name: "capture rejected releases the hold", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateFailed)}, wantStatus: StatusFailed, wantCode: failureCaptureRejected, wantStarts: []string{"void alpha"}, wantOrphaned: 1},
+		{name: "capture rejected releases the hold", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateFailed)}, wantStatus: StatusFailed, wantCode: failureCaptureRejected, wantStarts: []string{"void alpha"}, wantOrphaned: true},
 		{name: "void open", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateUnknown)}, wantStatus: StatusVoidPending},
 		{name: "void done", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateSucceeded)}, wantStatus: StatusCancelled},
 		{name: "orphan beside a captured payment", status: StatusCaptured, operations: []dbgen.ProviderOperation{orphaned, approved}, wantStatus: StatusCaptured, wantStarts: []string{"void bravo"}},
@@ -159,8 +159,8 @@ func TestDecide(t *testing.T) {
 			if !slices.Equal(starts, tt.wantStarts) {
 				t.Errorf("starts = %q, want %q", starts, tt.wantStarts)
 			}
-			if len(d.orphaned) != tt.wantOrphaned {
-				t.Errorf("%d authorizations orphaned, want %d", len(d.orphaned), tt.wantOrphaned)
+			if orphaned := d.orphaned != nil; orphaned != tt.wantOrphaned {
+				t.Errorf("authorization orphaned: %v, want %v", orphaned, tt.wantOrphaned)
 			}
 		})
 	}
@@ -183,7 +183,7 @@ func (s simulation) advance(expired bool, available []string) simulation {
 	d := decide(s.payment, s.operations, expired, func(name string) bool { return slices.Contains(available, name) })
 	s.payment, s.operations = d.payment, slices.Clone(s.operations)
 	for i := range s.operations {
-		if slices.Contains(d.orphaned, s.operations[i].ID) {
+		if d.orphaned != nil && d.orphaned.ID == s.operations[i].ID {
 			s.operations[i].State = stateOrphaned
 		}
 	}

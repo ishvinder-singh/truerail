@@ -28,30 +28,26 @@ const (
 	ExceptionContradiction = "provider_contradiction"
 )
 
-// drive makes the call for op and every call that follows from its result. After
-// the deadline it leaves the next call to the worker.
-func (s *Service) drive(ctx context.Context, op dbgen.ProviderOperation, deadline time.Time) error {
+// providerCall is an operation with everything that its request needs.
+type providerCall = dbgen.GetOperationCallRow
+
+// drive makes the call and every call that follows from its result. After the deadline
+// it leaves the next call to the worker. It returns the payment after the last call.
+func (s *Service) drive(ctx context.Context, call providerCall, deadline time.Time) (dbgen.Payment, error) {
 	for {
-		call, err := dbgen.New(s.pool).GetOperationCall(ctx, op.ID)
-		if err != nil {
-			return fmt.Errorf("read operation: %w", err)
-		}
 		result, err := s.execute(ctx, call)
 		if err != nil {
-			return err
+			return dbgen.Payment{}, err
 		}
-		next, err := s.apply(ctx, op.ID, result, applyOptions{inline: time.Now().Before(deadline)})
-		if err != nil {
-			return err
+		p, next, err := s.apply(ctx, call.ProviderOperation.ID, result, applyOptions{inline: time.Now().Before(deadline)})
+		if err != nil || next == nil {
+			return p, err
 		}
-		if next == nil {
-			return nil
-		}
-		op = *next
+		call = *next
 	}
 }
 
-func (s *Service) execute(ctx context.Context, call dbgen.GetOperationCallRow) (provider.Result, error) {
+func (s *Service) execute(ctx context.Context, call providerCall) (provider.Result, error) {
 	op := call.ProviderOperation
 	p, ok := s.providers[op.Provider]
 	if !ok {
@@ -82,25 +78,26 @@ type applyOptions struct {
 }
 
 // apply records a provider result and everything that follows from it in one
-// transaction. It returns the next call if the caller must make it.
-func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Result, o applyOptions) (*dbgen.ProviderOperation, error) {
-	available := s.health.Available(ctx)
-	var next *dbgen.ProviderOperation
+// transaction. It returns the payment, and the next call if the caller must make it.
+func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Result, o applyOptions) (dbgen.Payment, *providerCall, error) {
+	available := allAvailable
+	if result.Outcome != provider.Approved {
+		// The payment may move on to another provider.
+		available = s.health.Available(ctx)
+	}
+	var p lockedPayment
+	var next *providerCall
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		next = nil
 		q := dbgen.New(tx)
-		op, err := q.GetOperation(ctx, id)
-		if err != nil {
-			return fmt.Errorf("read operation: %w", err)
-		}
-		row, err := q.LockPayment(ctx, op.PaymentID)
+		row, err := q.LockPaymentOfOperation(ctx, id)
 		if err != nil {
 			return fmt.Errorf("lock payment: %w", err)
 		}
-		// Read again: the operation may have changed while waiting for the lock.
-		if op, err = q.GetOperation(ctx, id); err != nil {
-			return fmt.Errorf("read operation: %w", err)
+		if p, err = withOperations(ctx, q, row.Payment, row.Expired); err != nil {
+			return err
 		}
+		op := findOperation(p.operations, id)
 		if o.recovering && op.State == statePending {
 			op.State = stateUnknown
 		}
@@ -126,17 +123,16 @@ func (s *Service) apply(ctx context.Context, id uuid.UUID, result provider.Resul
 			return err
 		}
 		if op.Kind == string(provider.Refund) {
-			return s.settleRefund(ctx, q, tx, row.Payment, op)
+			return s.settleRefund(ctx, q, tx, p.Payment, op)
 		}
-		_, next, err = s.advance(ctx, q, tx, row.Payment, advanceOptions{
-			expired: row.Expired, available: available, inline: o.inline,
-		})
+		p.Payment, next, err = s.advance(ctx, q, tx, p, advanceOptions{available: available, inline: o.inline})
 		return err
 	})
-	return next, err
+	return p.Payment, next, err
 }
 
-func (s *Service) record(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOperation, result provider.Result, o applyOptions) error {
+// record stores result in op, whose state is already the new one.
+func (s *Service) record(ctx context.Context, q *dbgen.Queries, op *dbgen.ProviderOperation, result provider.Result, o applyOptions) error {
 	op.Attempts++
 	op.Error = nil
 	if result.Detail != "" {
@@ -173,22 +169,25 @@ func (s *Service) record(ctx context.Context, q *dbgen.Queries, op dbgen.Provide
 		op.FollowUpsLeft = int32(len(s.config.FollowUps)) //nolint:gosec // A handful of configured delays.
 		runIn = &s.config.FollowUps[0]
 	}
-	if !isUnresolved(op.State) {
+	switch {
+	case isUnresolved(op.State):
+		if time.Since(op.CreatedAt) > s.config.ReviewAfter {
+			if err := raise(ctx, q, op, ExceptionUnresolved, "the provider has not confirmed a result"); err != nil {
+				return err
+			}
+		}
+	case op.Attempts > 1: // Only an earlier attempt can have raised an exception.
 		if err := q.CloseOperationExceptions(ctx, dbgen.CloseOperationExceptionsParams{
 			OperationID: &op.ID, Kind: ExceptionUnresolved, Note: new("the operation is now " + op.State),
 		}); err != nil {
 			return fmt.Errorf("close exceptions: %w", err)
 		}
-	} else if age := time.Since(op.CreatedAt); age > s.config.ReviewAfter {
-		if err := raise(ctx, q, op, ExceptionUnresolved, "the provider has not confirmed a result"); err != nil {
-			return err
-		}
 	}
-	return saveOperation(ctx, q, op, runIn)
+	return saveOperation(ctx, q, *op, runIn)
 }
 
 // raise asks a person to look at op. It has no effect while the same exception is open.
-func raise(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOperation, kind, detail string) error {
+func raise(ctx context.Context, q *dbgen.Queries, op *dbgen.ProviderOperation, kind, detail string) error {
 	if err := q.InsertException(ctx, dbgen.InsertExceptionParams{
 		Kind: kind, Provider: op.Provider, Currency: op.Currency, Detail: detail, OperationID: &op.ID,
 	}); err != nil {
@@ -200,7 +199,7 @@ func raise(ctx context.Context, q *dbgen.Queries, op dbgen.ProviderOperation, ki
 // Settle records a result that came from a settlement file or a person instead of the
 // provider's API.
 func (s *Service) Settle(ctx context.Context, operation uuid.UUID, result provider.Result) error {
-	_, err := s.apply(ctx, operation, result, applyOptions{recovering: true})
+	_, _, err := s.apply(ctx, operation, result, applyOptions{recovering: true})
 	return err
 }
 
@@ -243,7 +242,8 @@ func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsR
 	op := call.ProviderOperation
 	if claimed.NeverStarted {
 		// Finish a call that was started, even during shutdown.
-		return s.drive(context.WithoutCancel(ctx), op, time.Now())
+		_, err := s.drive(context.WithoutCancel(ctx), call, time.Now())
+		return err
 	}
 	if !isUnresolved(op.State) {
 		return s.followUp(ctx, op)
@@ -253,12 +253,12 @@ func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsR
 		return err
 	}
 	options.recovering = true
-	_, err = s.apply(context.WithoutCancel(ctx), op.ID, result, options)
+	_, _, err = s.apply(context.WithoutCancel(ctx), op.ID, result, options)
 	return err
 }
 
 // resolve finds out what happened to a request whose outcome is unknown.
-func (s *Service) resolve(ctx context.Context, call dbgen.GetOperationCallRow) (provider.Result, applyOptions, error) {
+func (s *Service) resolve(ctx context.Context, call providerCall) (provider.Result, applyOptions, error) {
 	op := call.ProviderOperation
 	p, ok := s.providers[op.Provider]
 	if !ok {
@@ -299,7 +299,7 @@ func canResend(kind provider.Kind, c provider.Capabilities) bool {
 }
 
 // proveAbsent returns Rejected only if the request can no longer take effect.
-func (s *Service) proveAbsent(ctx context.Context, p provider.Provider, call dbgen.GetOperationCallRow) (provider.Result, applyOptions) {
+func (s *Service) proveAbsent(ctx context.Context, p provider.Provider, call providerCall) (provider.Result, applyOptions) {
 	open := provider.Result{Outcome: provider.Unknown, Detail: provider.ErrNotFound.Error()}
 	capabilities := p.Capabilities()
 	if capabilities.CancelsReferences {
@@ -358,7 +358,7 @@ func (s *Service) followUp(ctx context.Context, op dbgen.ProviderOperation) erro
 	}
 	result, err := p.Lookup(ctx, op.ID)
 	if err == nil {
-		_, err = s.apply(context.WithoutCancel(ctx), op.ID, result, applyOptions{})
+		_, _, err = s.apply(context.WithoutCancel(ctx), op.ID, result, applyOptions{})
 		return err
 	}
 	if !errors.Is(err, provider.ErrNotFound) {

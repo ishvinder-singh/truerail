@@ -13,6 +13,12 @@ FROM payments
 WHERE id = @id
 FOR UPDATE;
 
+-- name: LockPaymentOfOperation :one
+SELECT sqlc.embed(payments), (expires_at <= now())::boolean AS expired
+FROM payments
+WHERE id = (SELECT payment_id FROM provider_operations o WHERE o.id = @operation_id)
+FOR UPDATE;
+
 -- name: LockMerchantPayment :one
 SELECT sqlc.embed(payments), (expires_at <= now())::boolean AS expired
 FROM payments
