@@ -74,15 +74,14 @@ end
 `)
 
 type Tracker struct {
-	redis     redis.Scripter
-	client    *redis.Client
+	redis     *redis.Client
 	providers []string
 	config    Config
 	log       *slog.Logger
 }
 
 func NewTracker(client *redis.Client, providers []string, config Config, log *slog.Logger) *Tracker {
-	return &Tracker{redis: client, client: client, providers: providers, config: config, log: log}
+	return &Tracker{redis: client, providers: providers, config: config, log: log}
 }
 
 func keys(provider string) []string {
@@ -124,7 +123,7 @@ func (t *Tracker) Levels(ctx context.Context) (map[string]float64, error) {
 }
 
 func (t *Tracker) states(ctx context.Context) (map[string]int, error) {
-	pipe := t.client.Pipeline()
+	pipe := t.redis.Pipeline()
 	type pending struct{ open, trial *redis.IntCmd }
 	commands := make(map[string]pending, len(t.providers))
 	for _, p := range t.providers {

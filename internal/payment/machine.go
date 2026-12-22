@@ -22,7 +22,7 @@ const (
 
 const (
 	statePending   = "pending"
-	stateSucceeded = "succeeded"
+	StateSucceeded = "succeeded"
 	stateDeclined  = "declined"
 	stateFailed    = "failed"
 	stateUnknown   = "unknown"
@@ -51,14 +51,15 @@ const (
 	effectConflict
 )
 
-func isUnresolved(state string) bool { return state == statePending || state == stateUnknown }
+// IsUnresolved reports whether the result of an operation in this state is still open.
+func IsUnresolved(state string) bool { return state == statePending || state == stateUnknown }
 
 // transition returns the state an operation moves to when the provider reports outcome.
 func transition(kind provider.Kind, state string, outcome provider.Outcome) (string, effect) {
 	switch state {
 	case statePending, stateUnknown:
 		return resolveOpen(kind, state, outcome), effectRecord
-	case stateSucceeded, stateOrphaned:
+	case StateSucceeded, stateOrphaned:
 		if outcome == provider.Declined || outcome == provider.Rejected {
 			return state, effectConflict
 		}
@@ -77,7 +78,7 @@ func transition(kind provider.Kind, state string, outcome provider.Outcome) (str
 func resolveOpen(kind provider.Kind, state string, outcome provider.Outcome) string {
 	switch outcome {
 	case provider.Approved:
-		return stateSucceeded
+		return StateSucceeded
 	case provider.Declined:
 		if kind != provider.Void {
 			return stateDeclined
@@ -165,10 +166,10 @@ func (d *decision) decideAuthorization(operations []dbgen.ProviderOperation, exp
 		if op.Kind != string(provider.Authorize) {
 			continue
 		}
-		if isUnresolved(op.State) {
+		if IsUnresolved(op.State) {
 			return
 		}
-		if op.State == stateSucceeded {
+		if op.State == StateSucceeded {
 			d.approve(op)
 			return
 		}
@@ -231,10 +232,10 @@ func (d *decision) decideCapture(operations []dbgen.ProviderOperation) {
 			kind: provider.Capture, provider: authorization.Provider,
 			amount: *d.payment.CaptureAmount, target: &authorization.ID,
 		})
-	case capture.State == stateSucceeded:
+	case capture.State == StateSucceeded:
 		d.payment.AmountCaptured = capture.Amount
 		d.moveTo(StatusCaptured, "captured")
-	case !isUnresolved(capture.State):
+	case !IsUnresolved(capture.State):
 		// The hold is still on the customer's card, so it must be voided.
 		authorization.State = stateOrphaned
 		d.orphaned = authorization
@@ -248,7 +249,7 @@ func (d *decision) decideVoid(operations []dbgen.ProviderOperation) {
 	switch {
 	case void == nil:
 		d.starts = append(d.starts, voidOf(*authorization, false))
-	case void.State == stateSucceeded:
+	case void.State == StateSucceeded:
 		d.moveTo(StatusCancelled, "voided")
 	}
 }
@@ -264,7 +265,7 @@ func voidOf(authorization dbgen.ProviderOperation, deferred bool) newOperation {
 // that a payment past processing has exactly one.
 func findAuthorization(operations []dbgen.ProviderOperation) *dbgen.ProviderOperation {
 	i := slices.IndexFunc(operations, func(op dbgen.ProviderOperation) bool {
-		return op.Kind == string(provider.Authorize) && op.State == stateSucceeded
+		return op.Kind == string(provider.Authorize) && op.State == StateSucceeded
 	})
 	return &operations[i]
 }

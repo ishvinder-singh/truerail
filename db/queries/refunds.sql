@@ -6,9 +6,6 @@ RETURNING *;
 -- name: GetRefund :one
 SELECT * FROM refunds WHERE id = @id AND merchant_id = @merchant_id;
 
--- name: GetRefundByID :one
-SELECT * FROM refunds WHERE id = @id;
-
 -- name: ListRefunds :many
 SELECT * FROM refunds WHERE payment_id = @payment_id ORDER BY id;
 

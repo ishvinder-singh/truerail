@@ -59,6 +59,32 @@ func (e invalidRequest) Error() string { return e.detail }
 
 func invalidf(format string, args ...any) error { return invalidRequest{fmt.Sprintf(format, args...)} }
 
+var knownErrors = []struct {
+	err    error
+	status int
+	code   string
+}{
+	{payment.ErrNotFound, http.StatusNotFound, "not_found"},
+	{merchant.ErrNotFound, http.StatusNotFound, "not_found"},
+	{routing.ErrMerchantNotFound, http.StatusNotFound, "not_found"},
+	{webhook.ErrNotFound, http.StatusNotFound, "not_found"},
+	{recon.ErrNotFound, http.StatusNotFound, "not_found"},
+	{recon.ErrUnknownProvider, http.StatusBadRequest, "invalid_request"},
+	{recon.ErrInvalidFile, http.StatusUnprocessableEntity, "invalid_settlement_file"},
+	{recon.ErrFileChanged, http.StatusConflict, "settlement_changed"},
+	{recon.ErrAlreadyResolved, http.StatusConflict, "already_resolved"},
+	{recon.ErrInvalidAction, http.StatusUnprocessableEntity, "invalid_action"},
+	{webhook.ErrInvalidURL, http.StatusBadRequest, "invalid_request"},
+	{webhook.ErrTooManyEndpoints, http.StatusConflict, "too_many_webhook_endpoints"},
+	{provider.ErrInvalidWebhook, http.StatusUnauthorized, "invalid_signature"},
+	{payment.ErrInvalidState, http.StatusConflict, "invalid_state"},
+	{payment.ErrAmountTooLarge, http.StatusUnprocessableEntity, "amount_too_large"},
+	{payment.ErrCurrencyUnsupported, http.StatusUnprocessableEntity, "currency_not_supported"},
+	{ledger.ErrInsufficientBalance, http.StatusUnprocessableEntity, "insufficient_balance"},
+	{idempotency.ErrMismatch, http.StatusUnprocessableEntity, "idempotency_key_reused"},
+	{routing.ErrInvalidRule, http.StatusUnprocessableEntity, "invalid_routing_rule"},
+}
+
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if invalid, ok := errors.AsType[invalidRequest](err); ok {
 		s.problem(w, r, http.StatusBadRequest, "invalid_request", invalid.detail)
@@ -68,31 +94,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.problem(w, r, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("the body may have %d KiB at most", tooLarge.Limit>>10))
 		return
 	}
-	for _, known := range []struct {
-		err    error
-		status int
-		code   string
-	}{
-		{payment.ErrNotFound, http.StatusNotFound, "not_found"},
-		{merchant.ErrNotFound, http.StatusNotFound, "not_found"},
-		{routing.ErrMerchantNotFound, http.StatusNotFound, "not_found"},
-		{webhook.ErrNotFound, http.StatusNotFound, "not_found"},
-		{recon.ErrNotFound, http.StatusNotFound, "not_found"},
-		{recon.ErrUnknownProvider, http.StatusBadRequest, "invalid_request"},
-		{recon.ErrInvalidFile, http.StatusUnprocessableEntity, "invalid_settlement_file"},
-		{recon.ErrFileChanged, http.StatusConflict, "settlement_changed"},
-		{recon.ErrAlreadyResolved, http.StatusConflict, "already_resolved"},
-		{recon.ErrInvalidAction, http.StatusUnprocessableEntity, "invalid_action"},
-		{webhook.ErrInvalidURL, http.StatusBadRequest, "invalid_request"},
-		{webhook.ErrTooManyEndpoints, http.StatusConflict, "too_many_webhook_endpoints"},
-		{provider.ErrInvalidWebhook, http.StatusUnauthorized, "invalid_signature"},
-		{payment.ErrInvalidState, http.StatusConflict, "invalid_state"},
-		{payment.ErrAmountTooLarge, http.StatusUnprocessableEntity, "amount_too_large"},
-		{payment.ErrCurrencyUnsupported, http.StatusUnprocessableEntity, "currency_not_supported"},
-		{ledger.ErrInsufficientBalance, http.StatusUnprocessableEntity, "insufficient_balance"},
-		{idempotency.ErrMismatch, http.StatusUnprocessableEntity, "idempotency_key_reused"},
-		{routing.ErrInvalidRule, http.StatusUnprocessableEntity, "invalid_routing_rule"},
-	} {
+	for _, known := range knownErrors {
 		if errors.Is(err, known.err) {
 			s.problem(w, r, known.status, known.code, err.Error())
 			return
@@ -155,11 +157,26 @@ func decode(r *http.Request, target any, optional bool) error {
 	return invalidf("the body is not valid JSON")
 }
 
-func page[T any](rows []T, limit int) ([]T, bool) {
-	if len(rows) > limit {
-		return rows[:limit], true
+type list[T any] struct {
+	Data    []T  `json:"data"`
+	HasMore bool `json:"has_more"`
+}
+
+// page expects up to limit+1 rows. The last one only shows that there are more.
+func page[Row, T any](rows []Row, limit int32, show func(Row) T) list[T] {
+	hasMore := len(rows) > int(limit)
+	if hasMore {
+		rows = rows[:limit]
 	}
-	return rows, false
+	return list[T]{Data: convert(rows, show), HasMore: hasMore}
+}
+
+func convert[Row, T any](rows []Row, show func(Row) T) []T {
+	out := make([]T, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, show(row))
+	}
+	return out
 }
 
 const defaultPageSize = 20

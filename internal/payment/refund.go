@@ -110,12 +110,12 @@ func reserveRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, r dbgen.Ref
 
 // settleRefund finishes the refund that op belongs to. The payment row must be locked.
 func (s *Service) settleRefund(ctx context.Context, q *dbgen.Queries, tx pgx.Tx, p dbgen.Payment, op *dbgen.ProviderOperation) error {
-	if isUnresolved(op.State) {
+	if IsUnresolved(op.State) {
 		return nil
 	}
 	finish := dbgen.FinishRefundParams{ID: *op.RefundID, Status: RefundSucceeded}
 	eventType := EventRefundSucceeded
-	if op.State != stateSucceeded {
+	if op.State != StateSucceeded {
 		code := failureRefundRejected
 		if op.State == stateDeclined {
 			code = declineCode(op)

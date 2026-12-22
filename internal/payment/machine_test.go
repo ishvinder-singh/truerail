@@ -28,24 +28,24 @@ func TestTransition(t *testing.T) {
 	// Each row lists the results in the order of allOutcomes.
 	table := map[provider.Kind]map[string][5]expectation{
 		provider.Authorize: {
-			statePending:   {{stateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateFailed, record}, {stateUnknown, record}},
-			stateUnknown:   {{stateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateUnknown, record}, {stateUnknown, record}},
-			stateSucceeded: {{stateSucceeded, same}, {stateSucceeded, conflict}, {stateSucceeded, conflict}, {stateSucceeded, same}, {stateSucceeded, same}},
+			statePending:   {{StateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateFailed, record}, {stateUnknown, record}},
+			stateUnknown:   {{StateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateUnknown, record}, {stateUnknown, record}},
+			StateSucceeded: {{StateSucceeded, same}, {StateSucceeded, conflict}, {StateSucceeded, conflict}, {StateSucceeded, same}, {StateSucceeded, same}},
 			stateDeclined:  {{stateOrphaned, record}, {stateDeclined, same}, {stateDeclined, same}, {stateDeclined, same}, {stateDeclined, same}},
 			stateFailed:    {{stateOrphaned, record}, {stateFailed, same}, {stateFailed, same}, {stateFailed, same}, {stateFailed, same}},
 			stateOrphaned:  {{stateOrphaned, same}, {stateOrphaned, conflict}, {stateOrphaned, conflict}, {stateOrphaned, same}, {stateOrphaned, same}},
 		},
 		provider.Capture: {
-			statePending:   {{stateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {statePending, record}, {stateUnknown, record}},
-			stateUnknown:   {{stateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateUnknown, record}, {stateUnknown, record}},
-			stateSucceeded: {{stateSucceeded, same}, {stateSucceeded, conflict}, {stateSucceeded, conflict}, {stateSucceeded, same}, {stateSucceeded, same}},
+			statePending:   {{StateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {statePending, record}, {stateUnknown, record}},
+			stateUnknown:   {{StateSucceeded, record}, {stateDeclined, record}, {stateFailed, record}, {stateUnknown, record}, {stateUnknown, record}},
+			StateSucceeded: {{StateSucceeded, same}, {StateSucceeded, conflict}, {StateSucceeded, conflict}, {StateSucceeded, same}, {StateSucceeded, same}},
 			stateDeclined:  {{stateDeclined, conflict}, {stateDeclined, same}, {stateDeclined, same}, {stateDeclined, same}, {stateDeclined, same}},
 			stateFailed:    {{stateFailed, conflict}, {stateFailed, same}, {stateFailed, same}, {stateFailed, same}, {stateFailed, same}},
 		},
 		provider.Void: {
-			statePending:   {{stateSucceeded, record}, {stateUnknown, record}, {stateUnknown, record}, {statePending, record}, {stateUnknown, record}},
-			stateUnknown:   {{stateSucceeded, record}, {stateUnknown, record}, {stateUnknown, record}, {stateUnknown, record}, {stateUnknown, record}},
-			stateSucceeded: {{stateSucceeded, same}, {stateSucceeded, conflict}, {stateSucceeded, conflict}, {stateSucceeded, same}, {stateSucceeded, same}},
+			statePending:   {{StateSucceeded, record}, {stateUnknown, record}, {stateUnknown, record}, {statePending, record}, {stateUnknown, record}},
+			stateUnknown:   {{StateSucceeded, record}, {stateUnknown, record}, {stateUnknown, record}, {stateUnknown, record}, {stateUnknown, record}},
+			StateSucceeded: {{StateSucceeded, same}, {StateSucceeded, conflict}, {StateSucceeded, conflict}, {StateSucceeded, same}, {StateSucceeded, same}},
 		},
 	}
 	table[provider.Refund] = table[provider.Capture]
@@ -80,7 +80,7 @@ func TestDecide(t *testing.T) {
 	softDecline.DeclineCode = new("issuer_unavailable")
 	softDeclineBravo := authorization("bravo", stateDeclined)
 	softDeclineBravo.DeclineCode = new("do_not_honor")
-	approved := authorization("alpha", stateSucceeded)
+	approved := authorization("alpha", StateSucceeded)
 	orphaned := authorization("bravo", stateOrphaned)
 
 	none := func(string) bool { return false }
@@ -119,10 +119,10 @@ func TestDecide(t *testing.T) {
 		{name: "approved, manual", manual: true, operations: []dbgen.ProviderOperation{approved}, wantStatus: StatusAuthorized},
 		{name: "approved after cancel", cancel: true, operations: []dbgen.ProviderOperation{approved}, wantStatus: StatusVoidPending, wantStarts: []string{"void alpha"}},
 		{name: "capture open", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateUnknown)}, wantStatus: StatusCapturePending},
-		{name: "capture done", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateSucceeded)}, wantStatus: StatusCaptured},
+		{name: "capture done", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, StateSucceeded)}, wantStatus: StatusCaptured},
 		{name: "capture rejected releases the hold", status: StatusCapturePending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Capture, stateFailed)}, wantStatus: StatusFailed, wantCode: failureCaptureRejected, wantStarts: []string{"void alpha"}, wantOrphaned: true},
 		{name: "void open", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateUnknown)}, wantStatus: StatusVoidPending},
-		{name: "void done", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, stateSucceeded)}, wantStatus: StatusCancelled},
+		{name: "void done", status: StatusVoidPending, operations: []dbgen.ProviderOperation{approved, followUpOf(approved, provider.Void, StateSucceeded)}, wantStatus: StatusCancelled},
 		{name: "orphan beside a captured payment", status: StatusCaptured, operations: []dbgen.ProviderOperation{orphaned, approved}, wantStatus: StatusCaptured, wantStarts: []string{"void bravo"}},
 		{name: "orphan already being voided", status: StatusCaptured, operations: []dbgen.ProviderOperation{orphaned, followUpOf(orphaned, provider.Void, stateUnknown), approved}, wantStatus: StatusCaptured},
 	}
@@ -224,13 +224,13 @@ func (s simulation) check(t rapid.TB) {
 	t.Helper()
 	live, open := 0, 0
 	for _, op := range s.operations {
-		if op.Kind == string(provider.Authorize) && (isUnresolved(op.State) || op.State == stateSucceeded) {
+		if op.Kind == string(provider.Authorize) && (IsUnresolved(op.State) || op.State == StateSucceeded) {
 			live++
 		}
 		orphanVoid := op.Kind == string(provider.Void) && slices.ContainsFunc(s.operations, func(target dbgen.ProviderOperation) bool {
 			return target.ID == *op.TargetOperationID && target.State == stateOrphaned
 		})
-		if isUnresolved(op.State) && !orphanVoid {
+		if IsUnresolved(op.State) && !orphanVoid {
 			open++
 		}
 		if op.State == stateOrphaned && find(s.operations, provider.Void, &op.ID) == nil {

@@ -17,8 +17,8 @@ import (
 
 // idempotent runs act once per key and stores its response. show reads the current
 // state of the resource when the first request ended without storing one.
-func idempotent[T any](
-	s *Server, w http.ResponseWriter, r *http.Request, header string, body any, status int,
+func (s *Server) idempotent[T any](
+	w http.ResponseWriter, r *http.Request, header string, body any, status int,
 	act func(idempotency.Request) (T, error),
 	show func(id uuid.UUID) (T, error),
 ) {
@@ -67,7 +67,7 @@ func (s *Server) paymentAction(
 	w http.ResponseWriter, r *http.Request, header string, body any, status int,
 	act func(idempotency.Request) (dbgen.Payment, error),
 ) {
-	idempotent(s, w, r, header, body, status,
+	s.idempotent(w, r, header, body, status,
 		func(request idempotency.Request) (payment.Snapshot, error) {
 			p, err := act(request)
 			return payment.NewSnapshot(p), err
@@ -122,7 +122,7 @@ func (s *Server) CreateRefund(w http.ResponseWriter, r *http.Request, id api.ID,
 	if !ok {
 		return
 	}
-	idempotent(s, w, r, params.IdempotencyKey, body, http.StatusCreated,
+	s.idempotent(w, r, params.IdempotencyKey, body, http.StatusCreated,
 		func(request idempotency.Request) (payment.RefundSnapshot, error) {
 			refund, err := s.Payments.Refund(r.Context(), request, id, body.Amount)
 			return payment.NewRefundSnapshot(refund), err
@@ -164,11 +164,6 @@ func (s *Server) GetRefund(w http.ResponseWriter, r *http.Request, id api.ID) {
 	s.write(w, r, http.StatusOK, payment.NewRefundSnapshot(refund))
 }
 
-type list[T any] struct {
-	Data    []T  `json:"data"`
-	HasMore bool `json:"has_more"`
-}
-
 func (s *Server) ListPayments(w http.ResponseWriter, r *http.Request, params api.ListPaymentsParams) {
 	limit, err := pageSize(params.Limit)
 	if err != nil {
@@ -188,12 +183,7 @@ func (s *Server) ListPayments(w http.ResponseWriter, r *http.Request, params api
 		s.fail(w, r, fmt.Errorf("list payments: %w", err))
 		return
 	}
-	var out list[payment.Snapshot]
-	rows, out.HasMore = page(rows, int(limit))
-	for _, p := range rows {
-		out.Data = append(out.Data, payment.NewSnapshot(p))
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, page(rows, limit, payment.NewSnapshot))
 }
 
 type timelineTransition struct {
@@ -260,9 +250,7 @@ func (s *Server) readTimeline(ctx context.Context, merchant, id uuid.UUID) (time
 	if err != nil {
 		return out, fmt.Errorf("list refunds: %w", err)
 	}
-	for _, refund := range refunds {
-		out.Refunds = append(out.Refunds, payment.NewRefundSnapshot(refund))
-	}
+	out.Refunds = convert(refunds, payment.NewRefundSnapshot)
 	return out, nil
 }
 
@@ -300,6 +288,13 @@ type ledgerEntry struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+func newLedgerEntry(e dbgen.ListMerchantLedgerEntriesRow) ledgerEntry {
+	return ledgerEntry{
+		ID: e.ID, TransactionID: e.TransactionID, Account: e.Account, Side: e.Side, Amount: e.Amount, Currency: e.Currency,
+		SourceType: e.SourceType, SourceID: e.SourceID, Kind: e.Kind, CreatedAt: e.CreatedAt.UTC(),
+	}
+}
+
 func (s *Server) ListLedgerEntries(w http.ResponseWriter, r *http.Request, params api.ListLedgerEntriesParams) {
 	limit, err := pageSize(params.Limit)
 	if err != nil {
@@ -313,13 +308,5 @@ func (s *Server) ListLedgerEntries(w http.ResponseWriter, r *http.Request, param
 		s.fail(w, r, fmt.Errorf("list ledger entries: %w", err))
 		return
 	}
-	var out list[ledgerEntry]
-	rows, out.HasMore = page(rows, int(limit))
-	for _, e := range rows {
-		out.Data = append(out.Data, ledgerEntry{
-			ID: e.ID, TransactionID: e.TransactionID, Account: e.Account, Side: e.Side, Amount: e.Amount, Currency: e.Currency,
-			SourceType: e.SourceType, SourceID: e.SourceID, Kind: e.Kind, CreatedAt: e.CreatedAt.UTC(),
-		})
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, page(rows, limit, newLedgerEntry))
 }

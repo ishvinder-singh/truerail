@@ -147,7 +147,7 @@ func (s *Service) process(ctx context.Context, r dbgen.ListPendingSettlementRows
 	if err != nil {
 		return err
 	}
-	if op != nil && isUnresolved(op.State) && signedAmount(*op) == r.Gross {
+	if op != nil && payment.IsUnresolved(op.State) && signedAmount(*op) == r.Gross {
 		// The provider paid for it, so it happened.
 		if err := s.payments.Settle(ctx, op.ID, provider.Result{
 			Outcome: provider.Approved, TransactionID: r.TransactionID, Detail: "confirmed by a settlement file",
@@ -193,8 +193,6 @@ func findOperation(ctx context.Context, q *dbgen.Queries, r dbgen.ListPendingSet
 	return &op, nil
 }
 
-func isUnresolved(state string) bool { return state == "pending" || state == "unknown" }
-
 // signedAmount is what the provider owes for op. It is negative for refunds.
 func signedAmount(op dbgen.ProviderOperation) int64 {
 	if op.Kind == string(provider.Refund) {
@@ -209,7 +207,7 @@ func classify(gross int64, op *dbgen.ProviderOperation) (result string, expected
 	switch {
 	case op == nil:
 		return resultMissingInTruerail, 0
-	case op.State != "succeeded":
+	case op.State != payment.StateSucceeded:
 		return resultStatusMismatch, 0
 	case op.SettledAt != nil:
 		return resultDuplicate, 0

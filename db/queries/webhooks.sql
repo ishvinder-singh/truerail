@@ -3,9 +3,6 @@ INSERT INTO webhook_endpoints (id, merchant_id, url, secret)
 VALUES (@id, @merchant_id, @url, @secret)
 RETURNING *;
 
--- name: GetWebhookEndpoint :one
-SELECT * FROM webhook_endpoints WHERE id = @id AND merchant_id = @merchant_id AND deleted_at IS NULL;
-
 -- name: ListWebhookEndpoints :many
 SELECT * FROM webhook_endpoints WHERE merchant_id = @merchant_id AND deleted_at IS NULL ORDER BY id;
 
@@ -31,7 +28,7 @@ SET previous_secret            = secret,
 WHERE id = @id AND merchant_id = @merchant_id AND deleted_at IS NULL
 RETURNING *;
 
--- name: InsertWebhookDeliveries :execrows
+-- name: InsertWebhookDeliveries :exec
 INSERT INTO webhook_deliveries (endpoint_id, merchant_id, event_id, event_type, payload)
 SELECT e.id, e.merchant_id, @event_id, @event_type, @payload
 FROM webhook_endpoints e

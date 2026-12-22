@@ -67,27 +67,6 @@ func (q *Queries) GetRefund(ctx context.Context, arg GetRefundParams) (Refund, e
 	return i, err
 }
 
-const getRefundByID = `-- name: GetRefundByID :one
-SELECT id, payment_id, merchant_id, amount, currency, status, failure_code, created_at, updated_at FROM refunds WHERE id = $1
-`
-
-func (q *Queries) GetRefundByID(ctx context.Context, id uuid.UUID) (Refund, error) {
-	row := q.db.QueryRow(ctx, getRefundByID, id)
-	var i Refund
-	err := row.Scan(
-		&i.ID,
-		&i.PaymentID,
-		&i.MerchantID,
-		&i.Amount,
-		&i.Currency,
-		&i.Status,
-		&i.FailureCode,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const insertRefund = `-- name: InsertRefund :one
 INSERT INTO refunds (id, payment_id, merchant_id, amount, currency)
 VALUES ($1, $2, $3, $4, $5)

@@ -57,9 +57,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandlerWithOptions(s, api.StdHTTPServerOptions{BaseRouter: v1, ErrorHandlerFunc: s.badParameter})
 
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", s.authenticate(s.limit(problemsForUnmatched(s, v1))))
+	mux.Handle("/v1/", s.authenticate(s.limit(s.problemsForUnmatched(v1))))
 	// Providers prove themselves with a signature instead of an API key.
-	mux.Handle(providerWebhookPrefix, problemsForUnmatched(s, v1))
+	mux.Handle(providerWebhookPrefix, s.problemsForUnmatched(v1))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
@@ -68,7 +68,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("GET /docs/", v5emb.New("Truerail API", "/openapi.yaml", "/docs/"))
 	mux.Handle("GET /docs", http.RedirectHandler("/docs/", http.StatusMovedPermanently))
-	return otelhttp.NewHandler(s.observe(s.recover(limitBody(problemsForUnmatched(s, mux)))), "request",
+	return otelhttp.NewHandler(s.observe(s.recover(limitBody(s.problemsForUnmatched(mux)))), "request",
 		// Merchants cannot attach requests to a trace or turn tracing off.
 		otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }),
 		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" && r.URL.Path != "/readyz" }))
@@ -220,7 +220,7 @@ func (w *headerOnly) Write(b []byte) (int, error) { return len(b), nil }
 func (w *headerOnly) WriteHeader(status int)      { w.status = status }
 
 // problemsForUnmatched replaces the plain-text 404 and 405 responses of mux.
-func problemsForUnmatched(s *Server, mux *http.ServeMux) http.Handler {
+func (s *Server) problemsForUnmatched(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, pattern := mux.Handler(r)
 		if pattern != "" {

@@ -98,11 +98,7 @@ func (s *Server) ListMerchants(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	out := api.MerchantList{Data: make([]api.Merchant, 0, len(merchants))}
-	for _, m := range merchants {
-		out.Data = append(out.Data, merchantResponse(m))
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, api.MerchantList{Data: convert(merchants, merchantResponse)})
 }
 
 func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request, id api.ID) { //nolint:revive // The generated interface sets this name.

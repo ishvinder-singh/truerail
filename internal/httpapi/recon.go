@@ -75,12 +75,7 @@ func (s *Server) ListSettlements(w http.ResponseWriter, r *http.Request, params 
 		s.fail(w, r, err)
 		return
 	}
-	var out list[settlement]
-	files, out.HasMore = page(files, int(limit))
-	for _, f := range files {
-		out.Data = append(out.Data, newSettlement(f))
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, page(files, limit, newSettlement))
 }
 
 type exception struct {
@@ -127,12 +122,7 @@ func (s *Server) ListExceptions(w http.ResponseWriter, r *http.Request, params a
 		s.fail(w, r, fmt.Errorf("list exceptions: %w", err))
 		return
 	}
-	var out list[exception]
-	rows, out.HasMore = page(rows, int(limit))
-	for _, e := range rows {
-		out.Data = append(out.Data, newException(e))
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, page(rows, limit, newException))
 }
 
 func (s *Server) ResolveException(w http.ResponseWriter, r *http.Request, id api.ID) {

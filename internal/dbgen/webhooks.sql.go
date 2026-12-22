@@ -102,32 +102,6 @@ func (q *Queries) DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEn
 	return result.RowsAffected(), nil
 }
 
-const getWebhookEndpoint = `-- name: GetWebhookEndpoint :one
-SELECT id, merchant_id, url, enabled, secret, previous_secret, previous_secret_expires_at, created_at, deleted_at FROM webhook_endpoints WHERE id = $1 AND merchant_id = $2 AND deleted_at IS NULL
-`
-
-type GetWebhookEndpointParams struct {
-	ID         uuid.UUID
-	MerchantID uuid.UUID
-}
-
-func (q *Queries) GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error) {
-	row := q.db.QueryRow(ctx, getWebhookEndpoint, arg.ID, arg.MerchantID)
-	var i WebhookEndpoint
-	err := row.Scan(
-		&i.ID,
-		&i.MerchantID,
-		&i.Url,
-		&i.Enabled,
-		&i.Secret,
-		&i.PreviousSecret,
-		&i.PreviousSecretExpiresAt,
-		&i.CreatedAt,
-		&i.DeletedAt,
-	)
-	return i, err
-}
-
 const insertProviderWebhookEvent = `-- name: InsertProviderWebhookEvent :exec
 INSERT INTO provider_webhook_events (provider, event_id, reference, matched)
 VALUES ($1, $2, $3::uuid,
@@ -146,7 +120,7 @@ func (q *Queries) InsertProviderWebhookEvent(ctx context.Context, arg InsertProv
 	return err
 }
 
-const insertWebhookDeliveries = `-- name: InsertWebhookDeliveries :execrows
+const insertWebhookDeliveries = `-- name: InsertWebhookDeliveries :exec
 INSERT INTO webhook_deliveries (endpoint_id, merchant_id, event_id, event_type, payload)
 SELECT e.id, e.merchant_id, $1, $2, $3
 FROM webhook_endpoints e
@@ -163,17 +137,14 @@ type InsertWebhookDeliveriesParams struct {
 }
 
 // Without this lock, a delivery could appear after its endpoint's deletion.
-func (q *Queries) InsertWebhookDeliveries(ctx context.Context, arg InsertWebhookDeliveriesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertWebhookDeliveries,
+func (q *Queries) InsertWebhookDeliveries(ctx context.Context, arg InsertWebhookDeliveriesParams) error {
+	_, err := q.db.Exec(ctx, insertWebhookDeliveries,
 		arg.EventID,
 		arg.EventType,
 		arg.Payload,
 		arg.MerchantID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }
 
 const insertWebhookEndpoint = `-- name: InsertWebhookEndpoint :one

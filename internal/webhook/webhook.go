@@ -178,7 +178,7 @@ func notFound(err error, action string) error {
 
 // FanOut creates one delivery for each of the merchant's enabled endpoints.
 func (s *Service) FanOut(ctx context.Context, tx pgx.Tx, e events.Event) error {
-	if _, err := dbgen.New(tx).InsertWebhookDeliveries(ctx, dbgen.InsertWebhookDeliveriesParams{
+	if err := dbgen.New(tx).InsertWebhookDeliveries(ctx, dbgen.InsertWebhookDeliveriesParams{
 		MerchantID: e.MerchantID, EventID: e.ID, EventType: e.Type, Payload: e.Payload,
 	}); err != nil {
 		return fmt.Errorf("insert webhook deliveries: %w", err)

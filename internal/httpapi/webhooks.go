@@ -130,12 +130,7 @@ func (s *Server) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request, p
 		s.fail(w, r, err)
 		return
 	}
-	var out list[webhookDelivery]
-	rows, out.HasMore = page(rows, int(limit))
-	for _, d := range rows {
-		out.Data = append(out.Data, newWebhookDelivery(d))
-	}
-	s.write(w, r, http.StatusOK, out)
+	s.write(w, r, http.StatusOK, page(rows, limit, newWebhookDelivery))
 }
 
 func (s *Server) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request, id api.ID) {

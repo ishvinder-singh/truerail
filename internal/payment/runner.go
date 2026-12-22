@@ -166,7 +166,7 @@ func (s *Service) record(ctx context.Context, q *dbgen.Queries, op *dbgen.Provid
 		runIn = &s.config.FollowUps[0]
 	}
 	switch {
-	case isUnresolved(op.State):
+	case IsUnresolved(op.State):
 		if time.Since(op.CreatedAt) > s.config.ReviewAfter {
 			if err := raise(ctx, q, op, ExceptionUnresolved, "the provider has not confirmed a result"); err != nil {
 				return err
@@ -240,7 +240,7 @@ func (s *Service) runClaimed(ctx context.Context, claimed dbgen.ClaimOperationsR
 		_, err := s.drive(context.WithoutCancel(ctx), call, time.Now())
 		return err
 	}
-	if !isUnresolved(op.State) {
+	if !IsUnresolved(op.State) {
 		return s.followUp(ctx, op)
 	}
 	result, options, err := s.resolve(ctx, call)

@@ -70,7 +70,7 @@ LEFT JOIN provider_operations o ON o.id = e.operation_id
 WHERE e.id = @id;
 
 -- name: LockOpenException :one
-SELECT * FROM exceptions WHERE id = @id AND status = 'open' FOR UPDATE;
+SELECT id FROM exceptions WHERE id = @id AND status = 'open' FOR UPDATE;
 
 -- name: ListExceptions :many
 SELECT e.*, o.payment_id

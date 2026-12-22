@@ -419,29 +419,14 @@ func (q *Queries) ListSettlementFiles(ctx context.Context, arg ListSettlementFil
 }
 
 const lockOpenException = `-- name: LockOpenException :one
-SELECT id, kind, provider, currency, amount, detail, operation_id, settlement_row_id, status, action, note, resolved_by, created_at, resolved_at FROM exceptions WHERE id = $1 AND status = 'open' FOR UPDATE
+SELECT id FROM exceptions WHERE id = $1 AND status = 'open' FOR UPDATE
 `
 
-func (q *Queries) LockOpenException(ctx context.Context, id uuid.UUID) (Exception, error) {
+func (q *Queries) LockOpenException(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, lockOpenException, id)
-	var i Exception
-	err := row.Scan(
-		&i.ID,
-		&i.Kind,
-		&i.Provider,
-		&i.Currency,
-		&i.Amount,
-		&i.Detail,
-		&i.OperationID,
-		&i.SettlementRowID,
-		&i.Status,
-		&i.Action,
-		&i.Note,
-		&i.ResolvedBy,
-		&i.CreatedAt,
-		&i.ResolvedAt,
-	)
-	return i, err
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const lockPendingSettlementRow = `-- name: LockPendingSettlementRow :one
