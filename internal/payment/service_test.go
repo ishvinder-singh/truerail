@@ -62,6 +62,9 @@ type fixture struct {
 	providers []provider.Provider
 	merchant  uuid.UUID
 	service   *payment.Service
+	// patient gives a provider 15 s to answer, so that a busy machine does not turn an
+	// approval into an unknown result.
+	patient *payment.Service
 }
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -84,8 +87,7 @@ func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
 		server.Close()
 		f.sim.Wait()
 	})
-	config := provider.Config{BaseURL: server.URL, APIKey: "secret", Timeout: sendTimeout}
-	f.providers = []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, window)}
+	f.providers = newProviders(server.URL, sendTimeout)
 	if _, err := f.db.App.Exec(t.Context(), `INSERT INTO merchants (id, name) VALUES ($1, 'test')`, f.merchant); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,13 @@ func newFixtureWithDelay(t *testing.T, lateDelay time.Duration) *fixture {
 		t.Fatal(err)
 	}
 	f.service = f.newService(f.providers, "alpha", "bravo")
+	f.patient = f.newService(newProviders(server.URL, 15*time.Second), "alpha", "bravo")
 	return f
+}
+
+func newProviders(url string, timeout time.Duration) []provider.Provider {
+	config := provider.Config{BaseURL: url, APIKey: "secret", Timeout: timeout}
+	return []provider.Provider{provider.NewAlpha(config), provider.NewBravo(config, window)}
 }
 
 func (f *fixture) newService(providers []provider.Provider, route ...string) *payment.Service {
@@ -114,7 +122,12 @@ func params(token, captureMethod string) payment.CreateParams {
 
 func (f *fixture) create(t *testing.T, token, captureMethod string) dbgen.Payment {
 	t.Helper()
-	p, err := f.service.Create(t.Context(), f.request(), params(token, captureMethod))
+	return f.createOn(t, f.service, token, captureMethod)
+}
+
+func (f *fixture) createOn(t *testing.T, service *payment.Service, token, captureMethod string) dbgen.Payment {
+	t.Helper()
+	p, err := service.Create(t.Context(), f.request(), params(token, captureMethod))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +150,7 @@ func (f *fixture) settle(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("operations are still scheduled after 15s")
+	t.Fatal("operations are still scheduled after a minute")
 }
 
 func (f *fixture) checkBooks(t *testing.T) {

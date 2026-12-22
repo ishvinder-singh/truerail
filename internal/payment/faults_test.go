@@ -30,11 +30,11 @@ func TestEveryStatementCanFail(t *testing.T) {
 		{name: "create with declined capture", want: payment.StatusFailed, start: createWith("tok_any_capture_declined_final")},
 		{name: "create with unknown result", want: payment.StatusCaptured, start: createWith("tok_alpha_capture_error_done")},
 		{name: "capture", want: payment.StatusCaptured, start: func(t *testing.T, f *fixture) action {
-			p, r := f.create(t, "tok_ok", payment.CaptureManual), f.request()
+			p, r := f.createOn(t, f.patient, "tok_ok", payment.CaptureManual), f.request()
 			return func() error { _, err := f.service.Capture(t.Context(), r, p.ID, nil); return err }
 		}},
 		{name: "cancel", want: payment.StatusCancelled, start: func(t *testing.T, f *fixture) action {
-			p, r := f.create(t, "tok_ok", payment.CaptureManual), f.request()
+			p, r := f.createOn(t, f.patient, "tok_ok", payment.CaptureManual), f.request()
 			return func() error { _, err := f.service.Cancel(t.Context(), r, p.ID); return err }
 		}},
 		{name: "refund", want: payment.StatusCaptured, refunds: payment.RefundSucceeded, start: refundOf("tok_ok")},
@@ -48,7 +48,7 @@ func TestEveryStatementCanFail(t *testing.T) {
 			return func() error { return f.service.Notify(t.Context(), "alpha", n) }
 		}},
 		{name: "expired authorization", want: payment.StatusCancelled, start: func(t *testing.T, f *fixture) action {
-			p := f.create(t, "tok_ok", payment.CaptureManual)
+			p := f.createOn(t, f.patient, "tok_ok", payment.CaptureManual)
 			f.exec(t, "UPDATE payments SET authorization_expires_at = now() - interval '1 minute' WHERE id = $1", p.ID)
 			return func() error { _, err := f.service.VoidExpiredAuthorizations(t.Context(), 100); return err }
 		}},
@@ -102,7 +102,7 @@ func createWith(token string) func(*testing.T, *fixture) func() error {
 
 func refundOf(token string) func(*testing.T, *fixture) func() error {
 	return func(t *testing.T, f *fixture) func() error {
-		p, r := f.create(t, token, payment.CaptureAutomatic), f.request()
+		p, r := f.createOn(t, f.patient, token, payment.CaptureAutomatic), f.request()
 		return func() error { _, err := f.service.Refund(t.Context(), r, p.ID, new(int64(500))); return err }
 	}
 }
